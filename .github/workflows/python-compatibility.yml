@@ -37,7 +37,7 @@ permissions:
 jobs:
   compatibility:
     name: Python Compatibility Matrix
-    uses: ByronWilliamsCPA/.github/.github/workflows/python-compatibility.yml@82ce497cae146787ea65bf892aedfe3262a4638e  # main
+    uses: ByronWilliamsCPA/.github/.github/workflows/python-compatibility.yml@ed8f9e5f729c9093656b2c618b070782b2bd6736  # main
     with:
       # Matrix kept in lockstep with pyproject.toml
       # `requires-python = ">=3.11,<3.15"` (widened from `>=3.12` to `>=3.10`
