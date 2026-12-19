@@ -30,6 +30,6 @@ jobs:
       id-token: write
       contents: read
       actions: read
-    uses: ByronWilliamsCPA/.github/.github/workflows/python-scorecard.yml@82ce497cae146787ea65bf892aedfe3262a4638e  # main
+    uses: ByronWilliamsCPA/.github/.github/workflows/python-scorecard.yml@91d9e4d0bec77c0f42ebfe2fd3c1782eeb59adae  # main
     with:
       publish-results: true
