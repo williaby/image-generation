@@ -23,7 +23,7 @@ jobs:
       security-events: write
       pull-requests: write
       actions: read
-    uses: ByronWilliamsCPA/.github/.github/workflows/python-security-analysis.yml@82ce497cae146787ea65bf892aedfe3262a4638e # main
+    uses: ByronWilliamsCPA/.github/.github/workflows/python-security-analysis.yml@91d9e4d0bec77c0f42ebfe2fd3c1782eeb59adae # main
     with:
       python-version: "3.12"
       # `run-safety` was removed from the org reusable workflow when the
