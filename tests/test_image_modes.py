@@ -469,6 +469,7 @@ class TestPaidImagesSurvive:
         ("argv", "expected"),
         [
             (["--finalize", "photo.png"], "finals/photo_final.png"),
+            (["redder", "--finalize", "photo.png"], "finals/photo_final.png"),
             (["a fox", "--story-parts", "2"], "story_part1.png"),
         ],
     )
@@ -1161,6 +1162,27 @@ class TestFinalize:
         assert enhance.call_args.kwargs["output_format"] == expected
         gemini.create.assert_not_called()
 
+    @pytest.mark.parametrize(
+        ("output", "typed"), [([], False), (["-o", "a.png"], True)]
+    )
+    def test_topaz_result_replaces_only_a_typed_name(
+        self,
+        gemini: _Gemini,
+        monkeypatch: pytest.MonkeyPatch,
+        photo: Path,
+        output: list[str],
+        typed: bool,
+    ) -> None:
+        from scripts import generate_image as mod
+
+        enhance = MagicMock(return_value=Path("x.png"))
+        monkeypatch.setattr(mod, "topaz_enhance_image", enhance)
+        monkeypatch.setenv("TOPAZ_API_KEY", "fake-key")
+
+        assert _main(monkeypatch, "--finalize", photo, "--topaz", *output) == 0
+
+        assert enhance.call_args.kwargs["replace_output"] is typed
+
     def test_redraw_keeps_the_draft_shape_unless_told_otherwise(
         self, gemini: _Gemini, monkeypatch: pytest.MonkeyPatch, photo: Path
     ) -> None:
@@ -1252,6 +1274,18 @@ class TestTopazFlags:
         assert _main(monkeypatch, "x", "--topaz-model", "Standard V2") == 1
 
         assert "need --topaz or --enhance" in capsys.readouterr().err
+        gemini.create.assert_not_called()
+
+    def test_empty_model_is_rejected_before_anything_is_billed(
+        self,
+        gemini: _Gemini,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """An unset shell variable must not turn into a paid default job."""
+        assert _main(monkeypatch, "x", "--topaz", "--topaz-model", "") == 1
+
+        assert "Unknown Topaz model ''" in capsys.readouterr().err
         gemini.create.assert_not_called()
 
 

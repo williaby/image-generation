@@ -79,7 +79,7 @@ def reanchor(path: Path, root: Path, *, is_draft: bool = False) -> Path:
     try:
         # The parent is what matters: the extension is appended afterwards, so
         # "output" itself would otherwise become "output.png" outside the tree.
-        if path.resolve().parent.is_relative_to(output_dir.resolve()):
+        if path.parent.resolve().is_relative_to(output_dir.resolve()):
             return path
     except (OSError, RuntimeError):
         # A symlink loop or a name the file system rejects cannot be resolved.

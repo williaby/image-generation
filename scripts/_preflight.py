@@ -103,9 +103,17 @@ def upscale_size_warning(path: Path, size: str) -> str | None:
     Such a request is valid and billed, but cannot add any pixels.
     """
     width, height = read_dimensions(path)
-    if _patches(width, height) < _TIER_PATCHES[size] * _NEARLY:
+    patches = _patches(width, height)
+    if patches < _TIER_PATCHES[size] * _NEARLY:
         return None
-    larger = {"2K": "4K", "4K": "8K"}.get(size)
+    larger = next(
+        (
+            tier
+            for tier, full in _TIER_PATCHES.items()
+            if full > _TIER_PATCHES[size] and patches < full * _NEARLY
+        ),
+        None,
+    )
     hint = f" Use --size {larger} to enlarge it." if larger else ""
     return (
         f"Warning: {path} is already {width}x{height}, so a {size} upscale adds no "

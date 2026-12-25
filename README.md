@@ -164,7 +164,7 @@ uv run scripts/generate_image.py --help
 # Workflows
 --draft-mode             # Generate at the model's smallest size
 --finalize draft.png     # Upscale a draft with nb3; a prompt, --aspect, --size 1K, or
-                         # a model that cannot upscale redraws it instead
+                         # pro or flash-2 redraws it instead
 --story-parts N          # Generate an N-part sequence
 --store                  # Let Google keep the request so it can be continued
 --continue ID            # Refine a stored result

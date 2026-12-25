@@ -240,6 +240,24 @@ class TestOnlyTheTypedNameIsReplaced:
 
         assert _names(writer) == ["logo-2.png"]
 
+    def test_names_differing_only_in_case_count_as_taken(self, tmp_path: Path) -> None:
+        """On a case-insensitive file system they are the same file."""
+        writer = _writer(tmp_path)
+        writer.save([(_png(), "")], tmp_path / "output/Logo.png", replace=False)
+
+        assert _names(writer) == ["Logo-2.png"]
+
+    def test_default_name_is_not_replaced_either(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from scripts import _outputs
+
+        monkeypatch.setattr(_outputs, "_default_name", MagicMock(return_value="logo"))
+        writer = _writer(tmp_path)
+        writer.save([(_png(), "")], None)
+
+        assert _names(writer) == ["logo-2.png"]
+
     def test_bare_output_directory_name_stays_inside_output(
         self, tmp_path: Path
     ) -> None:
@@ -251,6 +269,18 @@ class TestOnlyTheTypedNameIsReplaced:
 
         assert _names(writer) == ["output.png"]
         assert not (tmp_path / "output.png").exists()
+
+    def test_link_named_like_the_stem_does_not_lead_out_of_output(
+        self, tmp_path: Path
+    ) -> None:
+        from pathlib import Path as PathClass
+
+        from scripts._outputs import reanchor
+
+        (tmp_path / "output/drafts").mkdir()
+        (tmp_path / "latest").symlink_to(tmp_path / "output/drafts")
+
+        assert reanchor(PathClass("latest"), tmp_path) == tmp_path / "output/latest"
 
     def test_uppercase_extensions_count_as_taken(self, tmp_path: Path) -> None:
         first, second = _writer(tmp_path), _writer(tmp_path)

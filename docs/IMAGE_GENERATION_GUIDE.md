@@ -483,8 +483,9 @@ Every other name is chosen so that nothing existing is touched:
 
 Images are written before anything is printed about them. If one cannot be written,
 the others are still saved, a copy of the failed one goes to a temporary folder
-whose path is shown, and the command exits with an error. If Gemini's response is
-cut off part way, what arrived is saved and the command also exits with an error.
+whose path is shown, and the command exits with an error. If a long response
+cannot be continued to the end, the images that arrived are saved and the command
+exits with an error.
 A missing `-r` file stops the run before anything is sent.
 
 ## Command Reference
@@ -516,7 +517,7 @@ uv run scripts/generate_image.py --help
 # Workflows
 --draft-mode             # Generate at the model's smallest size
 --finalize draft.png     # Upscale a draft with nb3; a prompt, --aspect, --size 1K, or
-                         # a model that cannot upscale redraws it instead
+                         # pro or flash-2 redraws it instead
 --story-parts N          # Generate an N-part sequence
 --store                  # Let Google keep the request so it can be continued
 --continue ID            # Refine a stored result

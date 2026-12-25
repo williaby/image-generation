@@ -143,11 +143,15 @@ class _StderrLogger:
     """
 
     def msg(self, message: str) -> None:
-        print(message, file=sys.stderr)
+        # A closed or full stderr must not stop a run that is holding a paid
+        # result it has not written yet.
+        with contextlib.suppress(OSError):
+            print(message, file=sys.stderr)
 
     def exception(self, message: str) -> None:
-        print(message, file=sys.stderr)
-        traceback.print_exc(file=sys.stderr)
+        with contextlib.suppress(OSError):
+            print(message, file=sys.stderr)
+            traceback.print_exc(file=sys.stderr)
 
     log = msg
     debug = msg
@@ -2190,7 +2194,8 @@ Examples:
         metavar="DRAFT_IMAGE",
         help=(
             "Upscale a draft with nb3 (2K by default, or use --size). A prompt, "
-            "--aspect, --size 1K, or a model that cannot upscale redraws it instead"
+            "--aspect, --size 1K, or a model that cannot upscale (pro, flash-2) redraws "
+            "it instead"
         ),
     )
 
@@ -2697,7 +2702,8 @@ def _run() -> None:
         sys.exit(1)
     _reject_conflicting_flags(parser, args)
     # Filled in only now, so that a typed default still counts as typed.
-    args.topaz_model = args.topaz_model or DEFAULT_TOPAZ_MODEL
+    if args.topaz_model is None:  # an empty value still has to be rejected
+        args.topaz_model = DEFAULT_TOPAZ_MODEL
 
     # --- Standalone Topaz enhancement mode ---
     if args.enhance:

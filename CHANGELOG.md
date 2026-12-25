@@ -55,7 +55,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **The default model is `nb3` instead of `flash-2`.** Files named without an
   extension or with `.png` are now real PNGs instead of whatever the API chose.
 - **`--model flash` now runs `lite`** and prints a warning.
-- A response that Gemini cuts short part way is saved and then exits with an error.
+- When a long response cannot be continued to the end, the images that arrived are
+  saved and the command exits with an error.
 - `--upscale` warns when the source is already as large as the requested size.
 - A `--finalize` redraw accepts `--background`, and warns when a transparent draft
   would be redrawn without it.

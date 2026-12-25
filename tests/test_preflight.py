@@ -33,6 +33,10 @@ class TestUpscaleSizeWarning:
             ((2048, 2048), "4K", None),
             ((5440, 3060), "4K", "Use --size 8K"),
             ((8192, 8192), "8K", "adds no pixels."),
+            # A tier that would add nothing either is not suggested.
+            ((4096, 4096), "2K", "Use --size 8K"),
+            ((8192, 8192), "2K", "adds no pixels."),
+            ((8192, 8192), "4K", "adds no pixels."),
         ],
     )
     def test_warns_only_when_nothing_can_be_gained(
@@ -53,7 +57,11 @@ class TestUpscaleSizeWarning:
             assert warning is None
         else:
             assert warning is not None
-            assert expected in warning
+            assert warning.endswith(
+                "adds no pixels."
+                if expected == "adds no pixels."
+                else f"{expected} to enlarge it."
+            )
 
 
 class TestReadDimensions:

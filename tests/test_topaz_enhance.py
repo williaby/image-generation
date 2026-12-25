@@ -894,6 +894,22 @@ class TestOnlyTheTypedNameIsReplaced:
             if path.name != expected:
                 assert path.read_text() == "paid for earlier"
 
+    def test_saved_even_when_the_warning_cannot_be_printed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from scripts.generate_image import _finalize_topaz_output
+
+        closed = MagicMock()
+        closed.write.side_effect = BrokenPipeError
+        monkeypatch.setattr("sys.stderr", closed)
+
+        result = _finalize_topaz_output(
+            tmp_path / "out.tiff", tmp_path / "in.png", self._RESULT
+        )
+
+        assert result.read_bytes() == self._RESULT
+        assert closed.write.called
+
     def test_typed_jpeg_extension_is_kept(self, tmp_path: Path) -> None:
         from scripts.generate_image import _finalize_topaz_output
 
