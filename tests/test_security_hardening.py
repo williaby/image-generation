@@ -12,8 +12,10 @@ Style follows tests/test_generate_image.py: unittest.mock + tmp_path + monkeypat
 from __future__ import annotations
 
 import argparse
+import base64
 import re
 from pathlib import Path
+from typing import Any
 from unittest.mock import patch
 
 import pytest
@@ -163,9 +165,8 @@ def _run_document_prompt(
     mod.document_image_prompt(
         image_path=image,
         prompt=prompt,
-        model_key="flash",
-        aspect_ratio="1:1",
-        image_size="2K",
+        model_key="lite",
+        params="--aspect 1:1 --size 2K",
     )
     return prompts_file.read_text(encoding="utf-8")
 
@@ -324,22 +325,33 @@ class TestDefaultFilenameRandomToken:
     ) -> None:
         from unittest.mock import MagicMock
 
+        from google.genai import interactions
+
         from scripts import generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
-        fake_inline = MagicMock()
-        fake_inline.data = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
-        fake_inline.mime_type = "image/png"
-        fake_part = MagicMock(inline_data=fake_inline, text=None, thought=None)
-        fake_candidate = MagicMock()
-        fake_candidate.content.parts = [fake_part]
-        fake_response = MagicMock()
-        fake_response.candidates = [fake_candidate]
-        fake_response.prompt_feedback = None
+        png_bytes = b"\x89PNG\r\n\x1a\n" + b"\x00" * 8
+        response = interactions.Interaction.model_validate(
+            {
+                "status": "completed",
+                "steps": [
+                    {
+                        "type": "model_output",
+                        "content": [
+                            {
+                                "type": "image",
+                                "mime_type": "image/png",
+                                "data": base64.standard_b64encode(png_bytes).decode(),
+                            }
+                        ],
+                    }
+                ],
+            }
+        )
 
         mock_client = MagicMock()
-        mock_client.models.generate_content.return_value = fake_response
+        mock_client.interactions.create.return_value = response
         client_cls = MagicMock(return_value=mock_client)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -419,19 +431,9 @@ class TestRejectNulByteInPathArgs:
     """_reject_nul_byte_in_path_args surfaces embedded NUL bytes as ConfigError."""
 
     @staticmethod
-    def _namespace(
-        *,
-        output: Path | None = None,
-        finalize: Path | None = None,
-        enhance: Path | None = None,
-        references: list[Path] | None = None,
-    ) -> argparse.Namespace:
-        return argparse.Namespace(
-            output=output,
-            finalize=finalize,
-            enhance=enhance,
-            references=references,
-        )
+    def _namespace(**paths: Any) -> argparse.Namespace:
+        fields = ("output", "finalize", "enhance", "references", "mask", "upscale")
+        return argparse.Namespace(**{f: paths.get(f) for f in fields})
 
     def test_clean_paths_pass(self, tmp_path: Path) -> None:
         from scripts import generate_image as mod
@@ -448,7 +450,7 @@ class TestRejectNulByteInPathArgs:
 
         mod._reject_nul_byte_in_path_args(self._namespace())
 
-    @pytest.mark.parametrize("field", ["output", "finalize", "enhance"])
+    @pytest.mark.parametrize("field", ["output", "finalize", "enhance", "mask"])
     def test_nul_in_scalar_path_raises(self, field: str) -> None:
         from scripts import generate_image as mod
 
@@ -457,12 +459,12 @@ class TestRejectNulByteInPathArgs:
         with pytest.raises(mod.ConfigError, match="NUL byte"):
             mod._reject_nul_byte_in_path_args(args)
 
-    def test_nul_in_reference_list_raises(self, tmp_path: Path) -> None:
+    @pytest.mark.parametrize("field", ["references", "upscale"])
+    def test_nul_in_path_list_raises(self, tmp_path: Path, field: str) -> None:
         from scripts import generate_image as mod
 
-        args = self._namespace(
-            references=[tmp_path / "ok.png", Path("bad\x00.png")],
-        )
+        args = self._namespace()
+        setattr(args, field, [tmp_path / "ok.png", Path("bad\x00.png")])
         with pytest.raises(mod.ConfigError, match="NUL byte"):
             mod._reject_nul_byte_in_path_args(args)
 

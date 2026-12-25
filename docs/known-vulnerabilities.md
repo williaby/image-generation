@@ -1,6 +1,6 @@
 # Known Vulnerabilities
 
-Last reviewed: 2026-05-29
+Last reviewed: 2026-12-25
 
 This file documents vulnerabilities identified by `uv run pip-audit` that
 cannot be immediately resolved. Each entry must be reassessed within 60 days.
@@ -8,8 +8,11 @@ No entry may age past 60 days without reassessment (OpenSSF release gate).
 
 ## Open vulnerabilities
 
-None at this time. Last `pip-audit` run returned clean on 2026-05-29
-after the idna update below.
+- **CVE-2026-137940** (Pillow 13.0.0, found 2026-12-25): `ImageMath` integer division
+  or modulo by -1 crashes the process on a crafted 32-bit image. No fixed release
+  exists yet; 13.0.0 is the latest. This project does not import `ImageMath`, so the
+  affected code is never run. `uv run pip-audit` exits non-zero until Pillow ships a
+  fix. Reassess by 2027-02-23.
 
 ## Resolved vulnerabilities
 
@@ -29,6 +32,6 @@ after the idna update below.
 
 ## Review schedule
 
-Next review due: 2026-07-28
+Next review due: 2027-02-23
 
 To re-audit: `uv run pip-audit`

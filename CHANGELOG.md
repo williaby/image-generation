@@ -7,6 +7,71 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Gemini models, 2026-12-25)
+
+- Image generation works again. Google shut down `gemini-3.1-flash-image-preview`
+  (the previous default) and `gemini-3-pro-image-preview` on 2026-06-25, so every run
+  without `--model flash` failed after that date.
+- `uv run scripts/generate_image.py` starts again. Since the helper modules were
+  split out in 2026-06, running the file directly, as all the docs show, failed with
+  `ModuleNotFoundError: No module named 'scripts'`.
+- `examples/PROMPTS.md` records the settings that were actually sent. It used to
+  record `--aspect 16:9 --size 2K` when neither had been set.
+- `--finalize` no longer forces a 16:9 output.
+- Every image the model returns is saved, not only the last one.
+- A missing `-r` file stops the run. It used to be skipped with a warning, so you
+  paid for an image made without it.
+- A crash report no longer prints local variables, which could include the API key.
+- Reference images are labelled with their real type (HEIC, HEIF, BMP, and TIFF
+  included), and unknown formats are refused instead of being sent as PNG.
+- Images are saved before anything is printed, so a closed pipe or a terminal that
+  cannot show a character no longer loses them.
+- Output files, Topaz results included, are written through a temporary file, so a
+  full disk cannot truncate `examples/PROMPTS.md` or an earlier image. A Topaz
+  result that cannot be written is rescued to a temporary folder.
+- A file is replaced only when it has exactly the name you typed. A corrected
+  extension or a path moved under `output/` used to overwrite whatever was there.
+- `-o output/` no longer writes `output.png` beside the output folder.
+- `--enhance` asks Topaz for JPEG when `-o` ends in `.jpg`.
+- Flags that a mode ignores are now rejected, and Topaz problems are reported
+  before Gemini is paid.
+
+### Added (Nano Banana 3, 2026-12-25)
+
+- `nb3` (`gemini-nano-banana-3`), now the default model, and `lite`
+  (`gemini-3.1-flash-lite-image`).
+- `--background`, `--format`, `--mask`, `--layers`, `--svg`, `--upscale`,
+  `--image-search`, `--store`, and `--continue`. See
+  [the guide](docs/IMAGE_GENERATION_GUIDE.md).
+- 8K output and the `medium` thinking level.
+- Local checks on masks and upscale sources, so invalid files fail before anything
+  is uploaded.
+- Citations for grounded images, and token usage with `--verbose`.
+- Contract tests that run the real SDK against a local server, and a guard that
+  stops tests from reaching Google.
+
+### Changed (Nano Banana 3, 2026-12-25)
+
+- **The default model is `nb3` instead of `flash-2`.** Files named without an
+  extension or with `.png` are now real PNGs instead of whatever the API chose.
+- **`--model flash` now runs `lite`** and prints a warning.
+- A response that Gemini cuts short part way is saved and then exits with an error.
+- `--upscale` warns when the source is already as large as the requested size.
+- A `--finalize` redraw accepts `--background`, and warns when a transparent draft
+  would be redrawn without it.
+- **`--finalize` upscales the draft instead of redrawing it** when the model supports
+  it. Pass a prompt or `--aspect` to redraw. Without `-o` the result goes to
+  `output/finals/`, and a model that cannot reach the size is an error unless you
+  asked for a change.
+- Names the script makes up move on to `name-2`, so repeating `--upscale`,
+  `--layers`, `--story-parts`, or `--enhance` keeps the earlier results.
+- Requests go through the Interactions API with storage off and SDK retries off. See
+  [ADR 002](docs/architecture/ADR-002-interactions-api.md).
+- Stories send the full description, the opening image, and the previous image with
+  every part. Later parts used to see only the previous image.
+- `google-genai` must be 3.8.0 or newer.
+- `document_image_prompt()` takes `params` instead of `aspect_ratio` and `image_size`.
+
 ### Changed (dependencies, 2026-10-31)
 
 - Dropped Python 3.10 support (end of life): `requires-python` is now

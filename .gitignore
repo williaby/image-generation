@@ -38,15 +38,8 @@ env/
 .env.local
 *.env
 
-# Generated images (except examples)
-output/drafts/*
-output/finals/*
-output/*.png
-output/*.jpg
-output/*.jpeg
-output/*.webp
-output/*.gif
-output/*.signature.bin
+# Generated images and the SVG, HTML, and signature files saved with them
+output/*
 !output/.gitkeep
 
 # Sample images (local reference images, gitignored)

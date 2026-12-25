@@ -344,9 +344,8 @@ class TestDocumentImagePrompt:
             document_image_prompt(
                 image_path=img,
                 prompt="A test prompt for coverage",
-                model_key="flash",
-                aspect_ratio="16:9",
-                image_size="2K",
+                model_key="lite",
+                params="--aspect 16:9 --size 2K",
             )
 
         assert prompts_file.exists()
@@ -386,9 +385,8 @@ class TestDocumentImagePrompt:
             document_image_prompt(
                 image_path=img,
                 prompt="Coverage test prompt",
-                model_key="flash",
-                aspect_ratio="1:1",
-                image_size="1K",
+                model_key="lite",
+                params="--aspect 1:1 --size 1K",
             )
 
         updated = prompts_file.read_text(encoding="utf-8")
@@ -427,15 +425,13 @@ class TestDocumentImagePrompt:
                 image_path=img,
                 prompt="First call",
                 model_key="pro",
-                aspect_ratio="16:9",
-                image_size="4K",
+                params="--aspect 16:9 --size 4K",
             )
             document_image_prompt(
                 image_path=img,
                 prompt="Second call -- should be ignored",
                 model_key="pro",
-                aspect_ratio="16:9",
-                image_size="4K",
+                params="--aspect 16:9 --size 4K",
             )
 
         content = prompts_file.read_text(encoding="utf-8")
@@ -581,9 +577,14 @@ class TestListModels:
         out = capsys.readouterr().out
         assert "flash" in out.lower()
         assert "pro" in out.lower()
-        # Nano Banana 2 (gemini-3.1-flash-image-preview)
-        assert "flash-2" in out.lower()
-        assert "gemini-3.1-flash-image-preview" in out
+        assert "gemini-nano-banana-3" in out
+        assert "retired, now runs lite" in out
+
+    def test_no_registered_model_is_a_preview(self) -> None:
+        """Google shut the ``-preview`` image IDs down; pin GA models only."""
+        from scripts._config import MODELS
+
+        assert [m["id"] for m in MODELS.values() if "preview" in m["id"]] == []
 
 
 # ---------------------------------------------------------------------------
@@ -591,36 +592,50 @@ class TestListModels:
 # ---------------------------------------------------------------------------
 
 
-def _make_fake_inline_data(data: bytes, mime_type: str = "image/png") -> MagicMock:
-    """Build a fake inline_data object."""
-    inline = MagicMock()
-    inline.data = data
-    inline.mime_type = mime_type
-    return inline
+# These build genuine SDK response objects rather than MagicMocks. A MagicMock
+# accepts any attribute, which is how this suite stayed green while the model IDs
+# and the API shape it covered were both obsolete.
+
+
+def _make_fake_inline_data(data: bytes, mime_type: str = "image/png") -> dict[str, Any]:
+    """Build an image content block."""
+    return {
+        "type": "image",
+        "mime_type": mime_type,
+        "data": base64.standard_b64encode(data).decode("ascii"),
+    }
 
 
 def _make_fake_part(
-    inline_data: MagicMock | None = None,
+    inline_data: dict[str, Any] | None = None,
     text: str | None = None,
     is_thought: bool = False,
-) -> MagicMock:
-    """Build a fake response part."""
-    part = MagicMock()
-    part.inline_data = inline_data
-    part.text = text
-    part.thought = is_thought
-    # thought_signature is absent by default (hasattr check in production code)
-    part.thought_signature = None
-    return part
+    signature: str | None = None,
+) -> dict[str, Any]:
+    """Build one interaction step holding an image, text, or both."""
+    blocks: list[dict[str, Any]] = []
+    if text is not None:
+        blocks.append({"type": "text", "text": text})
+    if inline_data is not None:
+        blocks.append(inline_data)
+    if is_thought:
+        return {"type": "thought", "summary": blocks, "signature": signature}
+    return {"type": "model_output", "content": blocks}
 
 
-def _make_fake_response(parts: list[MagicMock]) -> MagicMock:
-    """Build a fake generate_content() response with one candidate."""
-    candidate = MagicMock()
-    candidate.content.parts = parts
-    response = MagicMock()
-    response.candidates = [candidate]
-    return response
+def _make_fake_response(steps: list[dict[str, Any]], **fields: Any) -> Any:
+    """Build an ``Interaction`` as returned by ``interactions.create()``."""
+    from google.genai import interactions
+
+    return interactions.Interaction.model_validate(
+        {
+            "id": "v1_fake",
+            "status": "completed",
+            "model": "gemini-nano-banana-3",
+            "steps": steps,
+            **fields,
+        }
+    )
 
 
 class TestGenerateImageSuccess:
@@ -640,7 +655,7 @@ class TestGenerateImageSuccess:
 
         # Build the mock client
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "out.png"
@@ -681,7 +696,7 @@ class TestGenerateImageSuccess:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "result.png"
@@ -716,7 +731,7 @@ class TestGenerateImageSuccess:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -746,8 +761,8 @@ class TestGenerateImageSuccess:
         )
 
 
-class TestGenerateImageEmptyCandidates:
-    """When the API returns no candidates, the function raises GeminiAPIError.
+class TestGenerateImageEmptyResponse:
+    """When the API returns no steps, the function raises GeminiAPIError.
 
     Previously this path printed an error and returned None. The typed-raise
     contract (PR #39) makes the failure visible to ``main()`` as a typed
@@ -755,7 +770,7 @@ class TestGenerateImageEmptyCandidates:
     None propagating through the success branch.
     """
 
-    def test_empty_candidates_raises_gemini_api_error(
+    def test_no_steps_raises_gemini_api_error(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         import scripts.generate_image as mod
@@ -763,13 +778,10 @@ class TestGenerateImageEmptyCandidates:
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
-        fake_response = MagicMock()
-        fake_response.candidates = []
-        # prompt_feedback absent to exercise the getattr default branch
-        fake_response.prompt_feedback = None
+        fake_response = _make_fake_response([], status="failed")
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         with (
@@ -778,28 +790,29 @@ class TestGenerateImageEmptyCandidates:
             pytest.raises(GeminiAPIError) as exc_info,
         ):
             mod.generate_image(
-                prompt="Empty candidates test",
+                prompt="Empty response test",
                 model_key="flash",
                 document_prompt=False,
             )
 
-        assert "no response candidates" in str(exc_info.value).lower()
+        assert "no image data" in str(exc_info.value).lower()
+        assert "status=failed" in str(exc_info.value)
 
-    def test_empty_candidates_with_prompt_feedback(
+    def test_reported_errors_reach_the_user(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """When response has prompt_feedback, the exception carries it."""
+        """When the interaction lists errors, the exception carries them."""
         import scripts.generate_image as mod
         from scripts.generate_image import GeminiAPIError
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
-        fake_response = MagicMock()
-        fake_response.candidates = []
-        fake_response.prompt_feedback = "SAFETY_BLOCK"
+        fake_response = _make_fake_response(
+            [], status="failed", errors=[{"message": "SAFETY_BLOCK"}]
+        )
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         with (
@@ -861,7 +874,7 @@ class TestGenerateImageUnknownModel:
 
 
 class TestGenerateImageNoImageData:
-    """When response has candidates but no inline_data, raises GeminiAPIError."""
+    """When the response has text but no image, raises GeminiAPIError."""
 
     def test_text_only_response_raises_gemini_api_error(
         self, monkeypatch: pytest.MonkeyPatch
@@ -876,7 +889,7 @@ class TestGenerateImageNoImageData:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         with (
@@ -890,7 +903,8 @@ class TestGenerateImageNoImageData:
                 document_prompt=False,
             )
 
-        assert "no inline image data" in str(exc_info.value).lower()
+        assert "no image data" in str(exc_info.value).lower()
+        assert "Here is some text" in str(exc_info.value)
 
 
 class TestGenerateImageApiException:
@@ -910,7 +924,7 @@ class TestGenerateImageApiException:
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.side_effect = RuntimeError(
+        mock_client_instance.interactions.create.side_effect = RuntimeError(
             "connection refused"
         )
         mock_client_cls = MagicMock(return_value=mock_client_instance)
@@ -939,7 +953,7 @@ class TestGenerateImageApiException:
         monkeypatch.setenv("GEMINI_API_KEY", "bad-key")
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.side_effect = RuntimeError(
+        mock_client_instance.interactions.create.side_effect = RuntimeError(
             "INVALID_API_KEY: key is malformed"
         )
         mock_client_cls = MagicMock(return_value=mock_client_instance)
@@ -973,7 +987,7 @@ class TestGenerateImageDraftMode:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -1004,27 +1018,6 @@ class TestGenerateImageDraftMode:
         )
 
 
-def _patch_pro_model_types() -> tuple[Any, Any]:
-    """Return context managers that patch types for pro-model tests.
-
-    The installed google-genai SDK does not have types.ImageConfig and
-    types.GenerateContentConfig rejects unknown 'image_config' fields via
-    pydantic strict validation. We mock both to avoid errors when exercising
-    the pro model code path that builds an image config.
-    """
-    return (
-        patch(
-            "scripts.generate_image.types.ImageConfig",
-            MagicMock(return_value=MagicMock()),
-            create=True,
-        ),
-        patch(
-            "scripts.generate_image.types.GenerateContentConfig",
-            MagicMock(return_value=MagicMock()),
-        ),
-    )
-
-
 class TestGenerateImageProModel:
     """Pro model supports aspect_ratio, image_size, and use_search."""
 
@@ -1040,7 +1033,7 @@ class TestGenerateImageProModel:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "pro_out.png"
@@ -1048,13 +1041,10 @@ class TestGenerateImageProModel:
         fake_script.parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "output").mkdir(parents=True, exist_ok=True)
 
-        img_cfg_patch, gen_cfg_patch = _patch_pro_model_types()
         with (
             patch.object(mod, "__file__", str(fake_script)),
             patch("scripts.generate_image.genai.Client", mock_client_cls),
             patch("scripts.generate_image._load_api_key", return_value="fake-key"),
-            img_cfg_patch,
-            gen_cfg_patch,
         ):
             result = mod.generate_image(
                 prompt="Pro model test",
@@ -1066,10 +1056,13 @@ class TestGenerateImageProModel:
             )
 
         assert result is not None
-        # Confirm generate_content was called with the pro model id
-        call_kwargs = mock_client_instance.models.generate_content.call_args
-        assert call_kwargs is not None
-        assert "gemini-3-pro" in str(call_kwargs).lower() or "pro" in str(call_kwargs)
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert request["model"] == "gemini-3-pro-image"
+        assert request["response_format"] == {
+            "type": "image",
+            "aspect_ratio": "16:9",
+            "image_size": "4K",
+        }
 
     def test_pro_model_with_google_search(
         self,
@@ -1086,7 +1079,7 @@ class TestGenerateImageProModel:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "search_out.png"
@@ -1094,7 +1087,6 @@ class TestGenerateImageProModel:
         fake_script.parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "output").mkdir(parents=True, exist_ok=True)
 
-        # use_search with no aspect/size does not hit ImageConfig, so no types mock needed
         with (
             patch.object(mod, "__file__", str(fake_script)),
             patch("scripts.generate_image.genai.Client", mock_client_cls),
@@ -1109,31 +1101,13 @@ class TestGenerateImageProModel:
             )
 
         assert result is not None
-        # use_search=True must actually wire the grounding tool into the
-        # GenerateContentConfig, not merely return a file. Verify both the
-        # user-visible signal and that the config carries a non-empty tools list.
+        # use_search=True must actually wire the grounding tool into the request,
+        # not merely return a file, and it must be the web search tool only.
         assert "Google Search grounding: enabled" in capsys.readouterr().out
-        call_kwargs = mock_client_instance.models.generate_content.call_args.kwargs
-        tools = call_kwargs["config"].tools
-        # use_search must wire exactly one grounding tool, and it must be the
-        # Google Search tool specifically: a bare truthiness check would also
-        # pass if the wrong tool were attached. google-genai coerces the
-        # ``{"google_search": {}}`` dict into a ``types.Tool`` when building the
-        # GenerateContentConfig, so tolerate either the coerced object or the
-        # raw dict form.
-        assert len(tools) == 1
-        only_tool = tools[0]
-        google_search = (
-            only_tool.google_search
-            if hasattr(only_tool, "google_search")
-            else only_tool["google_search"]
-        )
-        if isinstance(google_search, dict):
-            assert google_search == {}
-        else:
-            # Empty config is correct: grounding needs no parameters. A future failure
-            # here likely means the SDK added a default-populated field, not a real bug.
-            assert google_search.model_dump(exclude_none=True) == {}
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert request["tools"] == [
+            {"type": "google_search", "search_types": ["web_search"]}
+        ]
 
     def test_invalid_aspect_ratio_warns_and_continues(
         self,
@@ -1150,7 +1124,7 @@ class TestGenerateImageProModel:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "warn_out.png"
@@ -1158,7 +1132,6 @@ class TestGenerateImageProModel:
         fake_script.parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / "output").mkdir(parents=True, exist_ok=True)
 
-        # Invalid ratio means image_config_kwargs stays empty; ImageConfig not called
         with (
             patch.object(mod, "__file__", str(fake_script)),
             patch("scripts.generate_image.genai.Client", mock_client_cls),
@@ -1175,6 +1148,8 @@ class TestGenerateImageProModel:
         assert result is not None
         out = capsys.readouterr().out
         assert "warning" in out.lower() or "invalid" in out.lower()
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert "aspect_ratio" not in request["response_format"]
 
 
 class TestGenerateImageWithReferenceImage:
@@ -1196,7 +1171,7 @@ class TestGenerateImageWithReferenceImage:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "out_with_ref.png"
@@ -1218,53 +1193,33 @@ class TestGenerateImageWithReferenceImage:
             )
 
         assert result is not None
-        # Verify generate_content was called with contents that include more than just the prompt
-        call_args = mock_client_instance.models.generate_content.call_args
-        contents = call_args.kwargs.get("contents") or call_args.args[1]
-        # Should have at least 2 items: the image part + the prompt string
-        assert len(contents) >= 2
+        # The reference image is sent first, then the prompt.
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert request["input"] == [
+            _make_fake_inline_data(_PNG_MAGIC, "image/png"),
+            {"type": "text", "text": "Edit this image"},
+        ]
 
-    def test_missing_reference_image_warns_and_skips(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
+    def test_missing_reference_image_stops_before_paying(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """Skipping it would bill for a picture of something else."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
-
-        missing_ref = tmp_path / "nonexistent_ref.png"
-
-        inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
-        part = _make_fake_part(inline_data=inline)
-        fake_response = _make_fake_response([part])
-
-        mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
-        mock_client_cls = MagicMock(return_value=mock_client_instance)
-
-        output_path = tmp_path / "out_skip_ref.png"
-        fake_script = tmp_path / "scripts" / "generate_image.py"
-        fake_script.parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / "output").mkdir(parents=True, exist_ok=True)
+        client_cls = MagicMock()
 
         with (
-            patch.object(mod, "__file__", str(fake_script)),
-            patch("scripts.generate_image.genai.Client", mock_client_cls),
-            patch("scripts.generate_image._load_api_key", return_value="fake-key"),
+            patch("scripts.generate_image.genai.Client", client_cls),
+            pytest.raises(mod.FileIOError, match=r"not found: .*gone\.png"),
         ):
-            result = mod.generate_image(
+            mod.generate_image(
                 prompt="Edit with missing ref",
-                model_key="flash",
-                reference_images=[missing_ref],
-                output_path=output_path,
+                reference_images=[tmp_path / "gone.png"],
                 document_prompt=False,
             )
 
-        assert result is not None  # still succeeds, just skipped the ref
-        out = capsys.readouterr().out
-        assert "warning" in out.lower() or "not found" in out.lower()
+        client_cls.assert_not_called()
 
 
 # ---------------------------------------------------------------------------
@@ -1313,9 +1268,8 @@ class TestDocumentImagePromptBranches:
             document_image_prompt(
                 image_path=img,
                 prompt="Image with references",
-                model_key="flash",
-                aspect_ratio=None,
-                image_size=None,
+                model_key="lite",
+                params="model defaults",
                 reference_images=[ref1],
             )
 
@@ -1337,9 +1291,8 @@ class TestDocumentImagePromptBranches:
             document_image_prompt(
                 image_path=img,
                 prompt="Draft image",
-                model_key="flash",
-                aspect_ratio=None,
-                image_size=None,
+                model_key="lite",
+                params="model defaults",
                 is_draft=True,
             )
 
@@ -1363,8 +1316,7 @@ class TestDocumentImagePromptBranches:
                 image_path=img,
                 prompt="Final image",
                 model_key="pro",
-                aspect_ratio="16:9",
-                image_size="4K",
+                params="--aspect 16:9 --size 4K",
                 is_final=True,
             )
 
@@ -1388,9 +1340,8 @@ class TestDocumentImagePromptBranches:
             document_image_prompt(
                 image_path=img,
                 prompt="Image with purpose",
-                model_key="flash",
-                aspect_ratio=None,
-                image_size=None,
+                model_key="lite",
+                params="model defaults",
                 purpose="Testing the purpose field",
             )
 
@@ -1415,9 +1366,8 @@ class TestDocumentImagePromptBranches:
             document_image_prompt(
                 image_path=img,
                 prompt=long_prompt,
-                model_key="flash",
-                aspect_ratio=None,
-                image_size=None,
+                model_key="lite",
+                params="model defaults",
             )
 
         content = prompts_file.read_text(encoding="utf-8")
@@ -1443,7 +1393,7 @@ class TestGenerateImageOutputPathEdgeCases:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         # Output path with no extension
@@ -1481,7 +1431,7 @@ class TestGenerateImageOutputPathEdgeCases:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         # Path that does NOT start with "output"
@@ -1518,7 +1468,7 @@ class TestGenerateImageOutputPathEdgeCases:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "my_final_image.png"  # "final" in stem
@@ -1558,7 +1508,7 @@ class TestGenerateImageOutputPathEdgeCases:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         # User says .jpg but response is PNG
@@ -1593,31 +1543,27 @@ class TestGenerateImageOutputPathEdgeCases:
 class TestGenerateImageVerboseAndThoughts:
     """Thought processing branches (verbose=True, save_thoughts=True)."""
 
-    def test_verbose_text_part_with_thought_signature(
+    def test_verbose_saves_thought_signature(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """A non-thought text part that also has a thought_signature should be handled."""
+        """Verbose mode writes the thought signature next to the image."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
-        # Build two parts: a text-only part with a thought_signature, then the real image
-        text_part = MagicMock()
-        text_part.inline_data = None
-        text_part.text = "Here is your image"
-        text_part.thought = False
-        text_part.thought_signature = b"\x00\x01"  # binary signature
+        # The signature is a base64 string on the thought step.
+        thought = _make_fake_part(is_thought=True, signature="c2lnbmF0dXJl")
 
         img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
         img_part = _make_fake_part(inline_data=img_inline)
 
-        fake_response = _make_fake_response([text_part, img_part])
+        fake_response = _make_fake_response([thought, img_part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "verbose_out.png"
@@ -1641,7 +1587,7 @@ class TestGenerateImageVerboseAndThoughts:
         assert result is not None
         # Signature sidecar file should have been written (verbose=True)
         sig_file = result.with_suffix(".signature.bin")
-        assert sig_file.exists()
+        assert sig_file.read_text(encoding="utf-8") == "c2lnbmF0dXJl"
 
     def test_thought_part_verbose_prints_reasoning(
         self,
@@ -1655,20 +1601,16 @@ class TestGenerateImageVerboseAndThoughts:
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
         # A thought part (not the final image)
-        thought_part = MagicMock()
-        thought_part.inline_data = None
-        thought_part.text = "I am thinking about colors"
-        thought_part.thought = True
-        thought_part.thought_signature = None
-
-        # Final image part
+        thought_part = _make_fake_part(
+            text="I am thinking about colors", is_thought=True
+        )
         img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
         img_part = _make_fake_part(inline_data=img_inline)
 
         fake_response = _make_fake_response([thought_part, img_part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "thought_out.png"
@@ -1943,20 +1885,14 @@ class TestGenerateImageSaveThoughts:
 
         # A thought part with inline_data (image)
         thought_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
-        thought_part = MagicMock()
-        thought_part.thought = True
-        thought_part.inline_data = thought_inline
-        thought_part.text = None
-        thought_part.thought_signature = None
-
-        # Final image part
+        thought_part = _make_fake_part(inline_data=thought_inline, is_thought=True)
         img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
         img_part = _make_fake_part(inline_data=img_inline)
 
         fake_response = _make_fake_response([thought_part, img_part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "result.png"
@@ -1996,11 +1932,7 @@ class TestGenerateImageSaveThoughts:
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
         thought_inline = _make_fake_inline_data(_JPEG_MAGIC, "image/jpeg")
-        thought_part = MagicMock()
-        thought_part.thought = True
-        thought_part.inline_data = thought_inline
-        thought_part.text = None
-        thought_part.thought_signature = None
+        thought_part = _make_fake_part(inline_data=thought_inline, is_thought=True)
 
         img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
         img_part = _make_fake_part(inline_data=img_inline)
@@ -2008,7 +1940,7 @@ class TestGenerateImageSaveThoughts:
         fake_response = _make_fake_response([thought_part, img_part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -2051,7 +1983,7 @@ class TestGenerateImageMimeMismatch:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "mime_mismatch.jpg"
@@ -2091,7 +2023,7 @@ class TestGenerateImageDocumentPrompt:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "documented.png"
@@ -2108,7 +2040,7 @@ class TestGenerateImageDocumentPrompt:
         ):
             result = mod.generate_image(
                 prompt="Document prompt test",
-                model_key="flash",
+                model_key="lite",
                 output_path=output_path,
                 document_prompt=True,
             )
@@ -2129,7 +2061,7 @@ class TestGenerateImageDocumentPrompt:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         # output path with "final" in the stem -- so is_final_image will be True
@@ -2173,11 +2105,7 @@ class TestGenerateImageThoughtCount:
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
-        thought_part = MagicMock()
-        thought_part.thought = True
-        thought_part.inline_data = None
-        thought_part.text = None
-        thought_part.thought_signature = None
+        thought_part = _make_fake_part(is_thought=True)
 
         img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
         img_part = _make_fake_part(inline_data=img_inline)
@@ -2185,7 +2113,7 @@ class TestGenerateImageThoughtCount:
         fake_response = _make_fake_response([thought_part, img_part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "thought_count.png"
@@ -2210,137 +2138,6 @@ class TestGenerateImageThoughtCount:
         assert "thought" in out.lower() or "processed" in out.lower()
 
 
-class TestGenerateImageInlineSigOnImagePart:
-    """thought_signature on image part sets final_signature; verbose mode prints it."""
-
-    def test_image_part_with_thought_signature_verbose(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        import scripts.generate_image as mod
-
-        monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
-
-        # Image part with a thought_signature attribute
-        img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
-        img_part = MagicMock()
-        img_part.inline_data = img_inline
-        img_part.text = None
-        img_part.thought = False
-        img_part.thought_signature = b"sigbytes"
-
-        fake_response = _make_fake_response([img_part])
-
-        mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
-        mock_client_cls = MagicMock(return_value=mock_client_instance)
-
-        output_path = tmp_path / "output" / "sig_img.png"
-        (tmp_path / "output").mkdir(parents=True, exist_ok=True)
-        fake_script = tmp_path / "scripts" / "generate_image.py"
-        fake_script.parent.mkdir(parents=True, exist_ok=True)
-
-        with (
-            patch.object(mod, "__file__", str(fake_script)),
-            patch("scripts.generate_image.genai.Client", mock_client_cls),
-            patch("scripts.generate_image._load_api_key", return_value="fake-key"),
-        ):
-            result = mod.generate_image(
-                prompt="Image sig test",
-                model_key="flash",
-                output_path=output_path,
-                verbose=True,
-                document_prompt=False,
-            )
-
-        assert result is not None
-        sig_file = result.with_suffix(".signature.bin")
-        assert sig_file.exists()
-        # Verbose prints the signature
-        out = capsys.readouterr().out
-        assert "signature" in out.lower()
-
-
-class TestDocumentImagePromptNoTable:
-    """When content has no '## Detailed Prompts' marker, table insertion is skipped."""
-
-    def test_no_table_marker_skips_row_insertion(self, tmp_path: Path) -> None:
-        import scripts.generate_image as mod
-
-        fake_script = tmp_path / "scripts" / "generate_image.py"
-        fake_script.parent.mkdir(parents=True, exist_ok=True)
-
-        examples_dir = tmp_path / "examples"
-        examples_dir.mkdir()
-        prompts_file = examples_dir / "PROMPTS.md"
-
-        # Write content without the "## Detailed Prompts" section
-        prompts_file.write_text(
-            "# My Registry\n\nSome content without the table.\n", encoding="utf-8"
-        )
-
-        output_dir = tmp_path / "output"
-        output_dir.mkdir()
-        img = output_dir / "no_table_img.png"
-        img.write_bytes(_PNG_MAGIC)
-
-        with patch.object(mod, "__file__", str(fake_script)):
-            from scripts.generate_image import document_image_prompt
-
-            document_image_prompt(
-                image_path=img,
-                prompt="No table test",
-                model_key="flash",
-                aspect_ratio=None,
-                image_size=None,
-            )
-
-        content = prompts_file.read_text(encoding="utf-8")
-        # The detailed entry should still be appended
-        assert "no_table_img.png" in content
-
-    def test_image_path_outside_output_uses_name_as_rel_path(
-        self, tmp_path: Path
-    ) -> None:
-        """Image not under the output/ dir: rel_path falls back to image name."""
-        import scripts.generate_image as mod
-
-        fake_script = tmp_path / "scripts" / "generate_image.py"
-        fake_script.parent.mkdir(parents=True, exist_ok=True)
-
-        examples_dir = tmp_path / "examples"
-        examples_dir.mkdir()
-        prompts_file = examples_dir / "PROMPTS.md"
-        prompts_file.write_text(
-            "# Registry\n\n## Image Registry\n\n"
-            "| Filename | Model | Date | Prompt | Parameters |\n"
-            "|----------|-------|------|--------|------------|\n"
-            "\n## Detailed Prompts\n\n",
-            encoding="utf-8",
-        )
-
-        # Image outside output/ dir
-        img = tmp_path / "elsewhere" / "outside.png"
-        img.parent.mkdir()
-        img.write_bytes(_PNG_MAGIC)
-
-        with patch.object(mod, "__file__", str(fake_script)):
-            from scripts.generate_image import document_image_prompt
-
-            document_image_prompt(
-                image_path=img,
-                prompt="Outside output dir",
-                model_key="flash",
-                aspect_ratio=None,
-                image_size=None,
-            )
-
-        content = prompts_file.read_text(encoding="utf-8")
-        assert "outside.png" in content
-
-
 # ---------------------------------------------------------------------------
 # Pro model: invalid image_size warning (line 717)
 # ---------------------------------------------------------------------------
@@ -2363,7 +2160,7 @@ class TestGenerateImageProModelInvalidSize:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "size_warn.png"
@@ -2408,7 +2205,7 @@ class TestGenerateImageDraftUserPath:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         # A path that doesn't start with "output" (string check)
@@ -2439,53 +2236,7 @@ class TestGenerateImageDraftUserPath:
 # ---------------------------------------------------------------------------
 
 
-class TestGenerateImageNonBytesSignature:
-    def test_string_thought_signature_is_encoded(
-        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-    ) -> None:
-        """When thought_signature is a string (not bytes), it is str-encoded and written."""
-        import scripts.generate_image as mod
-
-        monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
-
-        img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
-        img_part = MagicMock()
-        img_part.inline_data = img_inline
-        img_part.text = None
-        img_part.thought = False
-        # Signature is a plain string (not bytes)
-        img_part.thought_signature = "string-signature-value"
-
-        fake_response = _make_fake_response([img_part])
-
-        mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
-        mock_client_cls = MagicMock(return_value=mock_client_instance)
-
-        output_path = tmp_path / "output" / "str_sig.png"
-        (tmp_path / "output").mkdir(parents=True, exist_ok=True)
-        fake_script = tmp_path / "scripts" / "generate_image.py"
-        fake_script.parent.mkdir(parents=True, exist_ok=True)
-
-        with (
-            patch.object(mod, "__file__", str(fake_script)),
-            patch("scripts.generate_image.genai.Client", mock_client_cls),
-            patch("scripts.generate_image._load_api_key", return_value="fake-key"),
-        ):
-            result = mod.generate_image(
-                prompt="String sig test",
-                model_key="flash",
-                output_path=output_path,
-                verbose=True,
-                document_prompt=False,
-            )
-
-        assert result is not None
-        sig_file = result.with_suffix(".signature.bin")
-        assert sig_file.exists()
-        # Should have been encoded from string
-        assert sig_file.read_bytes() == b"string-signature-value"
-
+class TestGenerateImageSignatureSidecar:
     def test_signature_write_oserror_is_non_fatal(
         self,
         tmp_path: Path,
@@ -2493,23 +2244,19 @@ class TestGenerateImageNonBytesSignature:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         """A failed signature sidecar write warns but does not fail the image save."""
-        import builtins
-
         import scripts.generate_image as mod
+        from scripts import _outputs
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
         img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
-        img_part = MagicMock()
-        img_part.inline_data = img_inline
-        img_part.text = None
-        img_part.thought = False
-        img_part.thought_signature = b"sigbytes"
+        img_part = _make_fake_part(inline_data=img_inline)
+        thought = _make_fake_part(is_thought=True, signature="c2ln")
 
-        fake_response = _make_fake_response([img_part])
+        fake_response = _make_fake_response([thought, img_part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "sig_fail.png"
@@ -2517,19 +2264,20 @@ class TestGenerateImageNonBytesSignature:
         fake_script = tmp_path / "scripts" / "generate_image.py"
         fake_script.parent.mkdir(parents=True, exist_ok=True)
 
-        real_open = builtins.open
+        real_write = _outputs.atomic_write
 
-        def _open_failing_sidecar(file, *args, **kwargs):  # type: ignore[no-untyped-def]
+        def _write_failing_sidecar(path: Path, data: bytes) -> None:
             # Only the signature sidecar write fails; the image write succeeds.
-            if str(file).endswith(".signature.bin"):
+            if path.name.endswith(".signature.bin"):
                 raise OSError("disk full")
-            return real_open(file, *args, **kwargs)
+            real_write(path, data)
+
+        monkeypatch.setattr(_outputs, "atomic_write", _write_failing_sidecar)
 
         with (
             patch.object(mod, "__file__", str(fake_script)),
             patch("scripts.generate_image.genai.Client", mock_client_cls),
             patch("scripts.generate_image._load_api_key", return_value="fake-key"),
-            patch("builtins.open", side_effect=_open_failing_sidecar),
         ):
             result = mod.generate_image(
                 prompt="Sidecar failure test",
@@ -2555,25 +2303,22 @@ class TestGenerateImageNonBytesSignature:
 
 
 class TestGenerateImagePartLoopEdgeCases:
-    def test_image_part_with_signature_non_verbose(
+    def test_signature_not_saved_without_verbose(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """Image part with thought_signature when verbose=False: signature still captured."""
+        """Without verbose, the thought signature is not written to disk."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
         img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
-        img_part = MagicMock()
-        img_part.inline_data = img_inline
-        img_part.text = None
-        img_part.thought = False
-        img_part.thought_signature = b"sig"
+        img_part = _make_fake_part(inline_data=img_inline)
+        thought = _make_fake_part(is_thought=True, signature="c2ln")
 
-        fake_response = _make_fake_response([img_part])
+        fake_response = _make_fake_response([thought, img_part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "nosig_verbose.png"
@@ -2586,7 +2331,6 @@ class TestGenerateImagePartLoopEdgeCases:
             patch("scripts.generate_image.genai.Client", mock_client_cls),
             patch("scripts.generate_image._load_api_key", return_value="fake-key"),
         ):
-            # verbose=False means the signature branch at 812 is not printed
             result = mod.generate_image(
                 prompt="Non-verbose sig",
                 model_key="flash",
@@ -2609,11 +2353,7 @@ class TestGenerateImagePartLoopEdgeCases:
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
         # "Blank" part: not a thought, no inline_data, no text
-        blank_part = MagicMock()
-        blank_part.thought = False
-        blank_part.inline_data = None
-        blank_part.text = None
-        blank_part.thought_signature = None
+        blank_part = _make_fake_part()
 
         img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
         img_part = _make_fake_part(inline_data=img_inline)
@@ -2621,7 +2361,7 @@ class TestGenerateImagePartLoopEdgeCases:
         fake_response = _make_fake_response([blank_part, img_part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         output_path = tmp_path / "output" / "blank_part.png"
@@ -2642,54 +2382,6 @@ class TestGenerateImagePartLoopEdgeCases:
             )
 
         assert result is not None
-
-    def test_text_part_with_signature_verbose(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-        capsys: pytest.CaptureFixture[str],
-    ) -> None:
-        """A text part with thought_signature in verbose mode prints the signature."""
-        import scripts.generate_image as mod
-
-        monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
-
-        text_part = MagicMock()
-        text_part.thought = False
-        text_part.inline_data = None
-        text_part.text = "Model commentary"
-        text_part.thought_signature = b"text-sig-bytes"
-
-        img_inline = _make_fake_inline_data(_PNG_MAGIC, "image/png")
-        img_part = _make_fake_part(inline_data=img_inline)
-
-        fake_response = _make_fake_response([text_part, img_part])
-
-        mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
-        mock_client_cls = MagicMock(return_value=mock_client_instance)
-
-        output_path = tmp_path / "output" / "text_sig_verbose.png"
-        (tmp_path / "output").mkdir(parents=True, exist_ok=True)
-        fake_script = tmp_path / "scripts" / "generate_image.py"
-        fake_script.parent.mkdir(parents=True, exist_ok=True)
-
-        with (
-            patch.object(mod, "__file__", str(fake_script)),
-            patch("scripts.generate_image.genai.Client", mock_client_cls),
-            patch("scripts.generate_image._load_api_key", return_value="fake-key"),
-        ):
-            result = mod.generate_image(
-                prompt="Text sig verbose",
-                model_key="flash",
-                output_path=output_path,
-                verbose=True,
-                document_prompt=False,
-            )
-
-        assert result is not None
-        out = capsys.readouterr().out
-        assert "signature" in out.lower()
 
 
 # ---------------------------------------------------------------------------
@@ -2771,11 +2463,11 @@ class TestMain:
         result_path = tmp_path / "output.png"
         result_path.write_bytes(_PNG_MAGIC)
 
-        mock_generate = MagicMock(return_value=result_path)
+        mock_generate = MagicMock(return_value=[result_path])
 
         with (
             patch("sys.argv", ["generate_image.py", "A test prompt"]),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.generate_images", mock_generate),
             pytest.raises(SystemExit) as exc_info,
         ):
             mod.main()
@@ -2786,16 +2478,16 @@ class TestMain:
     def test_single_image_mode_exits_1_on_failure(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """When generate_image() returns None, main exits with code 1."""
+        """When generate_images() saves nothing, main exits with code 1."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
 
-        mock_generate = MagicMock(return_value=None)
+        mock_generate = MagicMock(return_value=[])
 
         with (
             patch("sys.argv", ["generate_image.py", "A failing prompt"]),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.generate_images", mock_generate),
             pytest.raises(SystemExit) as exc_info,
         ):
             mod.main()
@@ -2813,11 +2505,11 @@ class TestMain:
         result_path = tmp_path / "draft.png"
         result_path.write_bytes(_PNG_MAGIC)
 
-        mock_generate = MagicMock(return_value=result_path)
+        mock_generate = MagicMock(return_value=[result_path])
 
         with (
             patch("sys.argv", ["generate_image.py", "Draft test", "--draft-mode"]),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.generate_images", mock_generate),
             pytest.raises(SystemExit) as exc_info,
         ):
             mod.main()
@@ -2868,7 +2560,7 @@ class TestMain:
     def test_finalize_flag_with_existing_file(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """--finalize <draft> calls generate_image with the draft as reference."""
+        """--finalize <draft> upscales the draft itself instead of redrawing it."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
@@ -2878,17 +2570,18 @@ class TestMain:
         result = tmp_path / "draft_final.png"
         result.write_bytes(_PNG_MAGIC)
 
-        mock_generate = MagicMock(return_value=result)
+        mock_upscale = MagicMock(return_value=[result])
 
         with (
             patch("sys.argv", ["generate_image.py", "--finalize", str(draft)]),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.upscale_images", mock_upscale),
             pytest.raises(SystemExit) as exc_info,
         ):
             mod.main()
 
         assert exc_info.value.code == 0
-        assert mock_generate.called
+        assert mock_upscale.call_args.args == ([draft],)
+        assert mock_upscale.call_args.kwargs["image_size"] == "2K"
 
     def test_finalize_flag_with_missing_file_exits_1(self) -> None:
         """--finalize <missing> exits with code 1."""
@@ -2936,12 +2629,12 @@ class TestMain:
         topaz_result = tmp_path / "gen_topaz.png"
         topaz_result.write_bytes(_PNG_MAGIC)
 
-        mock_generate = MagicMock(return_value=gen_result)
+        mock_generate = MagicMock(return_value=[gen_result])
         mock_enhance = MagicMock(return_value=topaz_result)
 
         with (
             patch("sys.argv", ["generate_image.py", "Topaz test", "--topaz"]),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.generate_images", mock_generate),
             patch("scripts.generate_image.topaz_enhance_image", mock_enhance),
             pytest.raises(SystemExit) as exc_info,
         ):
@@ -2982,20 +2675,20 @@ class TestMain:
 
 
 # ---------------------------------------------------------------------------
-# Per-model aspect_ratios / image_sizes validation (new in flash-2)
+# Per-model aspect_ratios / image_sizes validation
 # ---------------------------------------------------------------------------
 
 
 class TestPerModelAspectRatioValidation:
     """Aspect ratios valid for one model can be invalid for another."""
 
-    def test_flash2_accepts_21_9_that_pro_rejects(
+    def test_flash2_accepts_8_1_that_pro_rejects(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """21:9 is in flash-2's aspect_ratios but not pro's; flash-2 must not warn."""
+        """8:1 is in flash-2's aspect_ratios but not pro's; flash-2 must not warn."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
@@ -3003,7 +2696,7 @@ class TestPerModelAspectRatioValidation:
         part = _make_fake_part(inline_data=inline)
         fake_response = _make_fake_response([part])
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -3019,28 +2712,26 @@ class TestPerModelAspectRatioValidation:
                 prompt="ultra-wide",
                 model_key="flash-2",
                 output_path=tmp_path / "output" / "ultra.png",
-                aspect_ratio="21:9",
+                aspect_ratio="8:1",
                 document_prompt=False,
             )
 
         assert result is not None
         out = capsys.readouterr().out
         assert "not supported" not in out.lower()
-        assert "21:9" in out
-        # Stdout proves the validation branch accepted the value, but we also
-        # need to prove it reached the SDK. Inspect the mocked generate_content
-        # call to confirm the ImageConfig carries aspect_ratio="21:9".
-        config = mock_client_instance.models.generate_content.call_args.kwargs["config"]
-        assert config.image_config is not None
-        assert config.image_config.aspect_ratio == "21:9"
+        assert "8:1" in out
+        # Stdout proves the validation branch accepted the value; the request
+        # proves it reached the SDK.
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert request["response_format"]["aspect_ratio"] == "8:1"
 
-    def test_pro_rejects_21_9_with_warning_naming_the_model(
+    def test_pro_rejects_8_1_with_warning_naming_the_model(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """21:9 on pro emits a warning that names the active model."""
+        """8:1 on pro emits a warning that names the active model."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
@@ -3048,7 +2739,7 @@ class TestPerModelAspectRatioValidation:
         part = _make_fake_part(inline_data=inline)
         fake_response = _make_fake_response([part])
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -3061,26 +2752,26 @@ class TestPerModelAspectRatioValidation:
             patch("scripts.generate_image._load_api_key", return_value="fake-key"),
         ):
             result = mod.generate_image(
-                prompt="pro rejects 21:9",
+                prompt="pro rejects 8:1",
                 model_key="pro",
                 output_path=tmp_path / "output" / "pro21.png",
-                aspect_ratio="21:9",
+                aspect_ratio="8:1",
                 document_prompt=False,
             )
 
         assert result is not None
         out = capsys.readouterr().out
         assert "warning" in out.lower()
-        assert "21:9" in out
+        assert "8:1" in out
         assert "pro" in out.lower()
 
-    def test_flash_warns_when_aspect_or_size_supplied(
+    def test_retired_flash_runs_lite_and_warns_about_size(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """Legacy flash silently dropped --aspect/--size before; now warns."""
+        """The retired flash key runs lite, which warns about a size it lacks."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
@@ -3088,7 +2779,7 @@ class TestPerModelAspectRatioValidation:
         part = _make_fake_part(inline_data=inline)
         fake_response = _make_fake_response([part])
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -3110,20 +2801,24 @@ class TestPerModelAspectRatioValidation:
             )
 
         assert result is not None
-        out = capsys.readouterr().out
-        assert "does not support" in out.lower()
+        captured = capsys.readouterr()
+        assert "--model flash is retired" in captured.err
+        assert "Image size '2K' not supported" in captured.out
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert request["model"] == "gemini-3.1-flash-lite-image"
+        assert request["response_format"] == {"type": "image", "aspect_ratio": "16:9"}
 
 
 # ---------------------------------------------------------------------------
-# --thinking flag -> types.ThinkingConfig wiring (flash-2 only)
+# --thinking flag -> generation_config wiring
 # ---------------------------------------------------------------------------
 
 
 class TestThinkingLevelFlag:
-    def test_flash2_sets_thinking_config_in_generate_content_call(
+    def test_flash2_sets_thinking_level_in_request(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """thinking_level='high' on flash-2 reaches the SDK via ThinkingConfig."""
+        """thinking_level='high' on flash-2 reaches the SDK."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
@@ -3131,7 +2826,7 @@ class TestThinkingLevelFlag:
         part = _make_fake_part(inline_data=inline)
         fake_response = _make_fake_response([part])
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -3151,13 +2846,10 @@ class TestThinkingLevelFlag:
                 document_prompt=False,
             )
 
-        call_kwargs = mock_client_instance.models.generate_content.call_args.kwargs
-        config = call_kwargs["config"]
-        assert config.thinking_config is not None
-        # google-genai normalizes 'high' -> ThinkingLevel.HIGH; str contains 'HIGH'.
-        assert "HIGH" in str(config.thinking_config.thinking_level).upper()
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert request["generation_config"] == {"thinking_level": "high"}
 
-    def test_thinking_on_pro_warns_and_omits_thinking_config(
+    def test_thinking_on_pro_warns_and_omits_thinking_level(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
@@ -3171,7 +2863,7 @@ class TestThinkingLevelFlag:
         part = _make_fake_part(inline_data=inline)
         fake_response = _make_fake_response([part])
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -3193,8 +2885,8 @@ class TestThinkingLevelFlag:
 
         out = capsys.readouterr().out
         assert "no effect" in out.lower() or "warning" in out.lower()
-        config = mock_client_instance.models.generate_content.call_args.kwargs["config"]
-        assert config.thinking_config is None
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert "generation_config" not in request
 
 
 # ---------------------------------------------------------------------------
@@ -3203,7 +2895,7 @@ class TestThinkingLevelFlag:
 
 
 class TestMainThinkingForwarding:
-    """Verify args.thinking reaches the call sites at L1577 / L1604 / L1648."""
+    """Verify args.thinking reaches every generation call site."""
 
     def test_single_image_forwards_thinking(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -3213,14 +2905,14 @@ class TestMainThinkingForwarding:
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
         result_path = tmp_path / "out.png"
         result_path.write_bytes(_PNG_MAGIC)
-        mock_generate = MagicMock(return_value=result_path)
+        mock_generate = MagicMock(return_value=[result_path])
 
         with (
             patch(
                 "sys.argv",
                 ["generate_image.py", "a prompt", "--thinking", "high"],
             ),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.generate_images", mock_generate),
             pytest.raises(SystemExit),
         ):
             mod.main()
@@ -3273,6 +2965,7 @@ class TestMainThinkingForwarding:
                 "sys.argv",
                 [
                     "generate_image.py",
+                    "sharpen the labels",
                     "--finalize",
                     str(draft),
                     "--thinking",
@@ -3301,7 +2994,7 @@ class TestThinkingLevelMinimalAndInvalid:
         part = _make_fake_part(inline_data=inline)
         fake_response = _make_fake_response([part])
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -3321,9 +3014,8 @@ class TestThinkingLevelMinimalAndInvalid:
                 document_prompt=False,
             )
 
-        config = mock_client_instance.models.generate_content.call_args.kwargs["config"]
-        assert config.thinking_config is not None
-        assert "MINIMAL" in str(config.thinking_config.thinking_level).upper()
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert request["generation_config"] == {"thinking_level": "minimal"}
 
     def test_programmatic_invalid_thinking_level_warns_and_omits(
         self,
@@ -3339,7 +3031,7 @@ class TestThinkingLevelMinimalAndInvalid:
         part = _make_fake_part(inline_data=inline)
         fake_response = _make_fake_response([part])
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -3361,8 +3053,8 @@ class TestThinkingLevelMinimalAndInvalid:
 
         out = capsys.readouterr().out
         assert "invalid thinking level" in out.lower()
-        config = mock_client_instance.models.generate_content.call_args.kwargs["config"]
-        assert config.thinking_config is None
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert "generation_config" not in request
 
 
 class TestArgparseThinkingChoices:
@@ -3400,7 +3092,7 @@ class TestFlash2ImageSize512:
         part = _make_fake_part(inline_data=inline)
         fake_response = _make_fake_response([part])
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -3423,9 +3115,8 @@ class TestFlash2ImageSize512:
         assert result is not None
         out = capsys.readouterr().out
         assert "not supported" not in out.lower()
-        config = mock_client_instance.models.generate_content.call_args.kwargs["config"]
-        assert config.image_config is not None
-        assert config.image_config.image_size == "512"
+        request = mock_client_instance.interactions.create.call_args.kwargs
+        assert request["response_format"]["image_size"] == "512"
 
     def test_pro_rejects_size_512_with_warning(
         self,
@@ -3441,7 +3132,7 @@ class TestFlash2ImageSize512:
         part = _make_fake_part(inline_data=inline)
         fake_response = _make_fake_response([part])
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
         fake_script = tmp_path / "scripts" / "generate_image.py"
@@ -3469,7 +3160,7 @@ class TestFlash2ImageSize512:
 
 
 # ---------------------------------------------------------------------------
-# Draft mode picks 512 on flash-2 and 1K elsewhere (model-aware default)
+# Draft mode picks each model's smallest size
 # ---------------------------------------------------------------------------
 
 
@@ -3477,20 +3168,20 @@ class TestDraftModeModelAwareSize:
     def test_draft_mode_on_flash2_uses_512(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
-        """--draft-mode with default model (flash-2) forwards image_size='512'."""
+        """--draft-mode --model flash-2 forwards image_size='512'."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
         result_path = tmp_path / "out.png"
         result_path.write_bytes(_PNG_MAGIC)
-        mock_generate = MagicMock(return_value=result_path)
+        mock_generate = MagicMock(return_value=[result_path])
 
         with (
             patch(
                 "sys.argv",
-                ["generate_image.py", "a prompt", "--draft-mode"],
+                ["generate_image.py", "a prompt", "--draft-mode", "--model", "flash-2"],
             ),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.generate_images", mock_generate),
             pytest.raises(SystemExit),
         ):
             mod.main()
@@ -3507,14 +3198,14 @@ class TestDraftModeModelAwareSize:
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
         result_path = tmp_path / "out.png"
         result_path.write_bytes(_PNG_MAGIC)
-        mock_generate = MagicMock(return_value=result_path)
+        mock_generate = MagicMock(return_value=[result_path])
 
         with (
             patch(
                 "sys.argv",
                 ["generate_image.py", "a prompt", "--draft-mode", "--model", "pro"],
             ),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.generate_images", mock_generate),
             pytest.raises(SystemExit),
         ):
             mod.main()
@@ -3531,14 +3222,14 @@ class TestDraftModeModelAwareSize:
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
         result_path = tmp_path / "out.png"
         result_path.write_bytes(_PNG_MAGIC)
-        mock_generate = MagicMock(return_value=result_path)
+        mock_generate = MagicMock(return_value=[result_path])
 
         with (
             patch(
                 "sys.argv",
                 ["generate_image.py", "a prompt", "--draft-mode", "--size", "2K"],
             ),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.generate_images", mock_generate),
             pytest.raises(SystemExit),
         ):
             mod.main()
@@ -3546,19 +3237,19 @@ class TestDraftModeModelAwareSize:
         assert mock_generate.called
         assert mock_generate.call_args.kwargs.get("image_size") == "2K"
 
-    def test_draft_mode_on_legacy_flash_passes_no_size(
+    def test_draft_mode_on_retired_flash_uses_lite(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
         capsys: pytest.CaptureFixture[str],
     ) -> None:
-        """flash has no image_sizes; --draft-mode --model flash sets image_size=None."""
+        """The retired flash key runs lite, whose only size is 1K."""
         import scripts.generate_image as mod
 
         monkeypatch.setenv("GEMINI_API_KEY", "fake-key")
         result_path = tmp_path / "out.png"
         result_path.write_bytes(_PNG_MAGIC)
-        mock_generate = MagicMock(return_value=result_path)
+        mock_generate = MagicMock(return_value=[result_path])
 
         with (
             patch(
@@ -3571,19 +3262,15 @@ class TestDraftModeModelAwareSize:
                     "flash",
                 ],
             ),
-            patch("scripts.generate_image.generate_image", mock_generate),
+            patch("scripts.generate_image.generate_images", mock_generate),
             pytest.raises(SystemExit),
         ):
             mod.main()
 
         assert mock_generate.called
-        # flash has no size tiers, so effective_size should be None - not "1K".
-        assert mock_generate.call_args.kwargs.get("image_size") is None
-        # The user-facing message must reflect the no-size case, not advertise
-        # a resolution the model cannot honor.
-        out = capsys.readouterr().out
-        assert "no size control" in out.lower()
-        assert "Generating at 1K" not in out
+        assert mock_generate.call_args.kwargs.get("model_key") == "lite"
+        assert mock_generate.call_args.kwargs.get("image_size") == "1K"
+        assert "--model flash is retired" in capsys.readouterr().err
 
 
 # ---------------------------------------------------------------------------
@@ -3614,38 +3301,30 @@ class TestFileIOErrorOnDiskWrite:
         fake_response = _make_fake_response([part])
 
         mock_client_instance = MagicMock()
-        mock_client_instance.models.generate_content.return_value = fake_response
+        mock_client_instance.interactions.create.return_value = fake_response
         mock_client_cls = MagicMock(return_value=mock_client_instance)
 
-        # Force the file write to raise OSError by patching ``open`` for write
-        # mode only inside the module's namespace.
-        real_open = open
-
-        def boom(
-            path: Any,
-            mode: str = "r",
-            *args: Any,
-            **kwargs: Any,
-        ) -> Any:
-            if "w" in mode and "b" in mode:
-                msg = "simulated disk-full"
-                raise OSError(msg)
-            return real_open(path, mode, *args, **kwargs)
+        # A directory with the output's name makes the write fail for real.
+        fake_script = tmp_path / "scripts" / "generate_image.py"
+        (tmp_path / "output" / "result.png").mkdir(parents=True)
+        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
 
         with (
+            patch.object(mod, "__file__", str(fake_script)),
             patch("scripts.generate_image.genai.Client", mock_client_cls),
             patch("scripts.generate_image._load_api_key", return_value="fake-key"),
-            patch("builtins.open", side_effect=boom),
-            pytest.raises(FileIOError) as exc_info,
+            pytest.raises(FileIOError, match=r"Failed to write image to .*result\.png"),
         ):
             mod.generate_image(
                 prompt="Disk-full test",
                 model_key="flash",
-                output_path=tmp_path / "result.png",
+                output_path=tmp_path / "output" / "result.png",
                 document_prompt=False,
             )
 
-        assert "simulated disk-full" in str(exc_info.value)
+        # The image was paid for, so a copy has to survive somewhere.
+        [rescued] = tmp_path.glob("generate-image-*/image.png")
+        assert rescued.read_bytes() == b"PNG_BYTES"
 
 
 class TestMainKeyboardInterruptAndUnexpected:

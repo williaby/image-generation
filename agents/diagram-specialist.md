@@ -26,7 +26,7 @@ Creates standardized network engineering diagrams following industry best practi
 
 ### Gemini Image Generation (Secondary)
 
-Creates polished visual representations using Nano Banana Pro (Gemini 3 Pro):
+Creates polished visual representations using Nano Banana 3 (Gemini):
 
 - Validates generated images against PlantUML source
 - Ensures text accuracy and legibility
@@ -142,14 +142,24 @@ endlegend
 # Draft first for iteration
 python scripts/generate_image.py \
   "$(cat prompts/diagram-prompt.txt)" \
+  --thinking high \
   --draft-mode \
   -o diagram_draft.png
 
-# Review draft, then finalize
+# Fix one wrong label without disturbing the rest: white in the mask is editable
 python scripts/generate_image.py \
-  --finalize output/drafts/diagram_draft.png \
+  "Change the label to VLAN 40, same font and color" \
+  -r output/drafts/diagram_draft.png --mask label_mask.png \
+  -o diagram_fixed.png
+
+# Upscale the approved image: here the fixed one. If the draft needed no fix,
+# pass output/drafts/diagram_draft.png instead
+python scripts/generate_image.py \
+  --finalize output/diagram_fixed.png \
   --size 2K \
   -o diagram_final.png
+
+# The upscale keeps the composition but can alter fine detail: recheck every label
 ```
 
 ### Post-Generation Validation Checklist
@@ -194,7 +204,7 @@ file output/*.png
 
 1. Spell out critical text exactly in prompt
 2. Use reference images when text precision is critical
-3. Generate at 2K minimum for readable text
+3. Generate at 2K minimum with `--thinking high` for readable text
 4. Review all text in generated image against source
 
 ### Visual Consistency
@@ -274,3 +284,4 @@ Via Agent tool: subagent_type="diagram-specialist"
 | 2025-12-13 | Initial creation | Session crash analysis revealed need for image validation |
 | 2025-12-13 | Added file format validation | JPEG/PNG mismatch crashed Claude Code session |
 | 2026-01-09 | Extracted to standalone repo | Shared for external use |
+| 2026-12-25 | Moved to Nano Banana 3, added masked label fixes | Previous model IDs were shut down |
