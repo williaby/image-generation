@@ -466,9 +466,11 @@ examples/
 
 ### What gets overwritten
 
-A file is replaced only when it ends up with exactly the name you typed with `-o`.
-Every other name is chosen so that nothing existing is touched:
+A file is replaced only when it ends up with exactly the name you typed with `-o`,
+extension included. Every other name is chosen so that nothing existing is touched:
 
+- Without an extension, `-o logo` saves `logo.png`, or `logo-2.png` if the name
+  `logo` is in use.
 - If the image is really a JPEG and you typed `hero.png`, it is saved as
   `hero.jpg`, or `hero-2.jpg` if that name is in use.
 - Gemini output is saved under `output/`. A bare name such as `logo.png` stays your

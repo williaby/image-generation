@@ -869,6 +869,8 @@ class TestOnlyTheTypedNameIsReplaced:
             ("photo.png", True, "photo.png"),
             ("photo.png", False, "photo-2.png"),
             ("photo.jpg", True, "photo-2.png"),
+            # No extension typed, so "photo.png" is not the name that was typed.
+            ("photo", True, "photo-2.png"),
             (None, True, "photo_topaz-2.png"),
         ],
     )

@@ -708,12 +708,14 @@ def _finalize_topaz_output(
         lowered = typed_ext.lower()
         if lowered == ext or (lowered == ".jpeg" and ext == ".jpg"):
             ext = typed_ext
-        elif typed_ext:
-            log.warning(
-                f"Warning: specified extension {lowered!r} does not match "
-                f"Topaz result {ext!r}; correcting."
-            )
+        else:
+            # Without a matching extension, this is not the name that was typed.
             replace = False
+            if typed_ext:
+                log.warning(
+                    f"Warning: specified extension {lowered!r} does not match "
+                    f"Topaz result {ext!r}; correcting."
+                )
 
     path = directory / f"{stem}{ext}"
     try:
@@ -763,6 +765,7 @@ def topaz_enhance_image(
             "Install with: pip install httpx"
         )
 
+    _require_file_name(output_path)
     api_key = get_topaz_api_key()
     if not api_key:
         raise ConfigError(
@@ -1603,6 +1606,7 @@ def generate_images(
         AppError: If the request fails, or if any returned image was unusable or
             could not be saved. The other images are saved before this is raised.
     """
+    _require_file_name(output_path)
     api_key = get_api_key()
     model_key = resolve_model_key(model_key)
     model_config = MODELS[model_key]
@@ -1745,6 +1749,7 @@ def upscale_images(
         AppError: If the request fails, or if fewer images came back or could be
             saved than were sent. The others are saved before this is raised.
     """
+    _require_file_name(output_path)
     api_key = get_api_key()
     model_key = resolve_model_key(model_key)
     model_config = MODELS[model_key]
@@ -1862,6 +1867,7 @@ def generate_story_sequence(
         token = secrets.token_hex(16)
         output_prefix = Path(f"story_{timestamp}_{token}")
 
+    _require_file_name(output_prefix)
     get_api_key()  # Validate API key exists
     model_key = resolve_model_key(model_key)
 
@@ -2043,7 +2049,6 @@ Examples:
         "-m",
         "--model",
         choices=[*MODELS, *MODEL_ALIASES],
-        default=DEFAULT_MODEL,
         help=f"Model to use (default: {DEFAULT_MODEL}); see --list-models",
     )
 
@@ -2635,6 +2640,12 @@ def _selected_mode(args: argparse.Namespace) -> str | None:
     return "--story-parts" if args.story_parts is not None else None
 
 
+def _require_file_name(output_path: Path | None) -> None:
+    """Refuse a nameless output path before a paid request, not after it."""
+    if output_path is not None and not output_path.name:
+        raise ConfigError(f"Output path {output_path} has no file name.")
+
+
 def _reject_conflicting_flags(
     parser: argparse.ArgumentParser, args: argparse.Namespace
 ) -> None:
@@ -2656,8 +2667,19 @@ def _reject_conflicting_flags(
         raise ConfigError("--topaz cannot be combined with --svg or --layers.")
     if not args.topaz and args.enhance is None and _TOPAZ_OPTIONS.intersection(given):
         raise ConfigError("The --topaz-* options need --topaz or --enhance.")
-    if args.output is not None and not args.output.name:
-        raise ConfigError(f"Output path {args.output} has no file name.")
+    _require_file_name(args.output)
+
+
+def _apply_model_defaults(args: argparse.Namespace) -> None:
+    """Fill in the model names the user did not give.
+
+    Called after the flags are checked, so that a typed default still counts as
+    typed. An empty Topaz model is left alone, so that it is still rejected.
+    """
+    if args.topaz_model is None:
+        args.topaz_model = DEFAULT_TOPAZ_MODEL
+    if args.model is None:
+        args.model = DEFAULT_MODEL
 
 
 def _check_topaz_ready(args: argparse.Namespace) -> None:
@@ -2701,9 +2723,7 @@ def _run() -> None:
         parser.print_help()
         sys.exit(1)
     _reject_conflicting_flags(parser, args)
-    # Filled in only now, so that a typed default still counts as typed.
-    if args.topaz_model is None:  # an empty value still has to be rejected
-        args.topaz_model = DEFAULT_TOPAZ_MODEL
+    _apply_model_defaults(args)
 
     # --- Standalone Topaz enhancement mode ---
     if args.enhance:

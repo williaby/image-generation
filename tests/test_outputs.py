@@ -194,7 +194,8 @@ class TestOnlyTheTypedNameIsReplaced:
         [
             ("logo.png", "logo.png"),
             ("output/logo.png", "logo.png"),
-            ("logo", "logo.png"),
+            # No extension typed, so "logo.png" is not the name that was typed.
+            ("logo", "logo-2.png"),
             # Moved under output/, so it is not the file that was named.
             ("client/logo.png", "logo-2.png"),
             ("../logo.png", "logo-2.png"),

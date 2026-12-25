@@ -1264,7 +1264,57 @@ class TestStory:
         gemini.create.assert_not_called()
 
 
+class TestNamelessOutputPath:
+    """Direct callers skip the CLI check, so each entry point repeats it."""
+
+    @pytest.mark.parametrize("path", [".", "/"])
+    @pytest.mark.parametrize(
+        ("function", "args", "keyword"),
+        [
+            ("generate_images", ["x"], "output_path"),
+            ("generate_image", ["x"], "output_path"),
+            ("upscale_images", [[Path("in.png")]], "output_path"),
+            ("topaz_enhance_image", [Path("in.png")], "output_path"),
+            ("generate_story_sequence", ["x", 2], "output_prefix"),
+        ],
+    )
+    def test_fails_before_anything_is_billed(
+        self,
+        gemini: _Gemini,
+        function: str,
+        args: list[object],
+        keyword: str,
+        path: str,
+    ) -> None:
+        from scripts import generate_image as mod
+
+        with pytest.raises(mod.ConfigError, match="has no file name"):
+            getattr(mod, function)(*args, **{keyword: Path(path)})
+
+        gemini.create.assert_not_called()
+
+
 class TestTopazFlags:
+    @pytest.mark.parametrize(
+        "argv",
+        [["--enhance", "photo.png"], ["--finalize", "photo.png", "--topaz"]],
+    )
+    @pytest.mark.usefixtures("photo")
+    def test_typed_default_gemini_model_is_not_ignored(
+        self,
+        gemini: _Gemini,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        argv: list[str],
+    ) -> None:
+        monkeypatch.chdir(tmp_path)
+
+        assert _main(monkeypatch, *argv, "--model", "nb3") == 1
+
+        assert "cannot be combined with --model" in capsys.readouterr().err
+        gemini.create.assert_not_called()
+
     def test_typed_default_model_still_needs_topaz(
         self,
         gemini: _Gemini,

@@ -229,7 +229,8 @@ class OutputWriter:
         planned: list[tuple[OutputImage, str, str, bool]] = []
         for image, label in labelled:
             ext = self._extension(image, typed_ext)
-            replaces = kept_place and not label and (not typed_ext or ext == typed_ext)
+            # Without a matching extension, this is not the name that was typed.
+            replaces = kept_place and not label and ext == typed_ext
             planned.append((image, label, ext, replaces))
         made_up = free_stem(
             base.parent,

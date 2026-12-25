@@ -29,8 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Output files, Topaz results included, are written through a temporary file, so a
   full disk cannot truncate `examples/PROMPTS.md` or an earlier image. A Topaz
   result that cannot be written is rescued to a temporary folder.
-- A file is replaced only when it has exactly the name you typed. A corrected
-  extension or a path moved under `output/` used to overwrite whatever was there.
+- A file is replaced only when it has exactly the name you typed. A corrected or
+  missing extension, or a path moved under `output/`, used to overwrite whatever was
+  there.
 - `-o output/` no longer writes `output.png` beside the output folder.
 - `--enhance` asks Topaz for JPEG when `-o` ends in `.jpg`.
 - Flags that a mode ignores are now rejected, and Topaz problems are reported
