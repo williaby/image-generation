@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (Windows output names, 2026-12-26)
+
+- On Windows, an output name with a `:` in it (other than the drive) is refused
+  before anything is billed. A name like `output/c:logo.png` lost its folder and
+  could replace `logo.png` in the current folder.
+
 ### Security (2026-12-26)
 
 - CI's `pip-audit` steps ignore CVE-2026-137940 (Pillow `ImageMath`, which this

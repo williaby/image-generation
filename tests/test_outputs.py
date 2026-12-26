@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import tempfile
+from pathlib import PurePosixPath, PureWindowsPath
 from typing import TYPE_CHECKING
 from unittest.mock import MagicMock
 
@@ -337,6 +338,56 @@ class TestWriteNew:
             write_new(tmp_path, "a", ".png", _PNG)
 
         assert list(tmp_path.iterdir()) == []
+
+
+class TestForbiddenColon:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "output/9:16.png",
+            "9:16.png",
+            "output/c:logo.png",
+            "./c:logo.png",
+            "out:put/logo.png",
+            "output/logo.png:stream",
+            "output/c:",
+            "C:/pictures/a:b.png",
+        ],
+    )
+    def test_refused_on_windows(
+        self, text: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from scripts._outputs import has_forbidden_colon
+
+        monkeypatch.setattr("scripts._outputs._IS_WINDOWS", True)
+
+        assert has_forbidden_colon(PureWindowsPath(text))
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "output/logo.png",
+            "C:/pictures/logo.png",
+            "c:logo.png",
+            "//server/share/logo.png",
+            "//?/C:/pictures/logo.png",
+        ],
+    )
+    def test_drives_are_allowed(
+        self, text: str, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from scripts._outputs import has_forbidden_colon
+
+        monkeypatch.setattr("scripts._outputs._IS_WINDOWS", True)
+
+        assert not has_forbidden_colon(PureWindowsPath(text))
+
+    def test_colon_is_ordinary_elsewhere(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from scripts._outputs import has_forbidden_colon
+
+        monkeypatch.setattr("scripts._outputs._IS_WINDOWS", False)
+
+        assert not has_forbidden_colon(PurePosixPath("output/9:16.png"))
 
 
 class TestFailures:

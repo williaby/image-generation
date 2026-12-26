@@ -1264,20 +1264,21 @@ class TestStory:
         gemini.create.assert_not_called()
 
 
+# Every function that takes an output name and then pays for an image.
+_OUTPUT_ENTRY_POINTS = [
+    ("generate_images", ["x"], "output_path"),
+    ("generate_image", ["x"], "output_path"),
+    ("upscale_images", [[Path("in.png")]], "output_path"),
+    ("topaz_enhance_image", [Path("in.png")], "output_path"),
+    ("generate_story_sequence", ["x", 2], "output_prefix"),
+]
+
+
 class TestNamelessOutputPath:
     """Direct callers skip the CLI check, so each entry point repeats it."""
 
     @pytest.mark.parametrize("path", [".", "/", "..", "..png", "...png"])
-    @pytest.mark.parametrize(
-        ("function", "args", "keyword"),
-        [
-            ("generate_images", ["x"], "output_path"),
-            ("generate_image", ["x"], "output_path"),
-            ("upscale_images", [[Path("in.png")]], "output_path"),
-            ("topaz_enhance_image", [Path("in.png")], "output_path"),
-            ("generate_story_sequence", ["x", 2], "output_prefix"),
-        ],
-    )
+    @pytest.mark.parametrize(("function", "args", "keyword"), _OUTPUT_ENTRY_POINTS)
     def test_fails_before_anything_is_billed(
         self,
         gemini: _Gemini,
@@ -1291,6 +1292,39 @@ class TestNamelessOutputPath:
         with pytest.raises(mod.ConfigError, match="has no file name"):
             getattr(mod, function)(*args, **{keyword: Path(path)})
 
+        gemini.create.assert_not_called()
+
+
+class TestColonInOutputPath:
+    @pytest.mark.parametrize(("function", "args", "keyword"), _OUTPUT_ENTRY_POINTS)
+    def test_windows_refuses_before_anything_is_billed(
+        self,
+        gemini: _Gemini,
+        monkeypatch: pytest.MonkeyPatch,
+        function: str,
+        args: list[object],
+        keyword: str,
+    ) -> None:
+        from scripts import generate_image as mod
+
+        monkeypatch.setattr("scripts._outputs._IS_WINDOWS", True)
+
+        with pytest.raises(mod.ConfigError, match="has ':' in a name"):
+            getattr(mod, function)(*args, **{keyword: Path("output/9:16.png")})
+
+        gemini.create.assert_not_called()
+
+    def test_command_line_explains_the_refusal(
+        self,
+        gemini: _Gemini,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setattr("scripts._outputs._IS_WINDOWS", True)
+
+        assert _main(monkeypatch, "a prompt", "-o", "output/c:logo.png") == 1
+
+        assert "which Windows does not allow" in capsys.readouterr().err
         gemini.create.assert_not_called()
 
 

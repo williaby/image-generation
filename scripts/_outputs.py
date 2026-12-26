@@ -13,19 +13,22 @@ import contextlib
 import itertools
 import os
 import secrets
+import string
 import tempfile
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import TYPE_CHECKING
 
 from scripts._images import EXT_TO_MIME, detect_image_format, get_extension_for_mime
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Sequence
+    from pathlib import PurePath
 
     from scripts._gemini import OutputImage
 
+_IS_WINDOWS = os.name == "nt"
 _IMAGE_EXTENSIONS = (*EXT_TO_MIME, ".jpeg")
 # Only these count as an extension in a typed name, so that the ".v2" in
 # "logo.v2" stays part of the name.
@@ -41,6 +44,26 @@ def split_extension(name: str) -> tuple[str, str]:
     if head and f"{dot}{tail}".lower() in _TYPED_EXTENSIONS:
         return head, f"{dot}{tail}"
     return name, ""
+
+
+def has_forbidden_colon(path: PurePath) -> bool:
+    """Tell whether Windows would misread a ``:`` in ``path``.
+
+    Only a drive may carry one. Elsewhere ``output/c:logo.png`` loses its folder
+    when the path is rebuilt, and ``logo.png:x`` names a hidden data stream.
+    Always ``False`` on other systems, where ``:`` is an ordinary character.
+    """
+    if not _IS_WINDOWS:
+        return False
+    if not isinstance(path, PureWindowsPath):
+        path = PureWindowsPath(str(path))
+    # EDGE: Python 3.12 and later read "9:16.png" as drive "9:"; 3.11 does not.
+    # VERIFY: tests/test_outputs.py::TestForbiddenColon on every supported version.
+    letter, colon, _ = path.drive.partition(":")
+    if colon and len(letter) == 1 and letter not in string.ascii_letters:
+        return True
+    first = 1 if path.anchor else 0
+    return any(":" in part for part in path.parts[first:])
 
 
 def atomic_write(path: Path, data: bytes) -> None:
