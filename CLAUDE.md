@@ -26,7 +26,7 @@ Use the right model for the task to balance quality and cost:
 | Complex reasoning, planning, architecture | Opus 4.7 | Multi-step decisions, ADRs, deep code review |
 | Standard development work | Sonnet 4.6 (default) | Most coding, editing, PR descriptions |
 | Read-only exploration | Haiku 4.5 | File scanning, structure mapping, quick lookups |
-| Image-generation runtime (not Claude) | Gemini 2.5 Flash / Gemini 3 Pro | See [GEMINI.md](GEMINI.md) |
+| Image-generation runtime (not Claude) | Nano Banana 3 (default) | See [GEMINI.md](GEMINI.md) |
 
 In subagent configuration, set `model: haiku` for the built-in `Explore` agent
 when used in this repo, and default agents that write code to `sonnet` unless

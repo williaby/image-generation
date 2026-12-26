@@ -10,7 +10,7 @@
 
 This repository is a Python command-line application that invokes external AI
 image-generation APIs (Google Gemini via `google-genai`, optional Topaz Labs
-via `requests`). It does **not** run a network server, accept untrusted input
+via `httpx`). It does **not** run a network server, accept untrusted input
 over the wire, or hold persistent state for other users. Primary security
 concerns:
 
@@ -19,6 +19,16 @@ concerns:
 - **Prompt injection**: user-supplied prompts are passed verbatim to Gemini;
   downstream consumers of generated images or `PROMPTS.md` files should treat
   prompt content as untrusted.
+- **Data sent to Google**: prompts, reference images, and masks are uploaded to the
+  Gemini API. Google's Interactions API stores requests by default, for 55 days on
+  the paid tier; the script turns that off (`store=false`). `--store` and
+  `--continue` turn it back on for that request, so do not use them with
+  confidential material. Stored interactions can be deleted early in
+  [AI Studio](https://aistudio.google.com/logs).
+- **Active content in outputs**: `--svg` output and the `.search.html` file saved
+  with grounded images come from a remote service and can contain markup or
+  scripts. The script saves them unmodified. Sanitize them before you embed or
+  serve them.
 - **Supply chain**: GitHub Actions are pinned to 40-character SHAs; Python
   dependencies are tracked in `uv.lock` and audited by `pip-audit`.
 - **Output integrity**: generated images and signature files are written under
@@ -40,7 +50,7 @@ trail.
 
 - **Status**: Accepted (not a vulnerability under this threat model).
 - **What it flags**: command-line path arguments (`--output`, `--finalize`,
-  `--enhance`, `--reference`) flow into `open()` calls.
+  `--enhance`, `--reference`, `--mask`, `--upscale`) flow into `open()` calls.
 - **Why accepted**: this is a single-user, local CLI with no network server,
   no upload surface, and no multi-tenant boundary (see Security Surface above).
   The path inputs are supplied by the same user who runs the process and are
@@ -54,8 +64,11 @@ trail.
   drives `main()` with paths under the system temp directory. The trade is not
   justified for Low-severity, no-trust-boundary findings.
 - **Defense in depth retained**: CLI path arguments are checked for NUL bytes at
-  the entry boundary (`_reject_nul_byte_in_path_args`), and generated output is
-  re-anchored under `output/` via `_reanchor_output_path`.
+  the entry boundary (`_reject_nul_byte_in_path_args`), and Gemini output is
+  re-anchored under `output/` by `reanchor` in `scripts/_outputs.py`. The
+  `--enhance` and `--finalize --topaz` paths are used as the user typed them. Image
+  writes never follow a symlink at the target: a named file is replaced through a
+  temporary file, and a made-up name is created exclusively.
 - **Suppression mechanism**: `.snyk` policy ignores are not supported for Snyk
   Code, so these are dismissed in the Snyk platform (Ignore -> "Won't fix /
   not vulnerable") rather than in-repo. Re-review if a network, server, or

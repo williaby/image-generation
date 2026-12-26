@@ -55,11 +55,11 @@ class TestFuzzDetectImageFormat:
     @given(_bytes_strategy)
     @settings(max_examples=50, deadline=None)
     def test_result_is_known_extension(self, data: bytes) -> None:
-        """Return value is always one of the four known extensions."""
+        """Return value is always one of the known extensions."""
         from scripts.generate_image import detect_image_format
 
         result = detect_image_format(data)
-        assert result in {".png", ".jpg", ".gif", ".webp"}
+        assert result in {".png", ".jpg", ".gif", ".webp", ".svg"}
 
 
 # ---------------------------------------------------------------------------
@@ -83,11 +83,11 @@ class TestFuzzGetExtensionForMime:
     @given(_text_no_surrogates)
     @settings(max_examples=50, deadline=None)
     def test_result_is_known_extension(self, mime_type: str) -> None:
-        """Return value is always one of the four known extensions."""
+        """Return value is always one of the known extensions."""
         from scripts.generate_image import get_extension_for_mime
 
         result = get_extension_for_mime(mime_type)
-        assert result in {".png", ".jpg", ".gif", ".webp"}
+        assert result in {".png", ".jpg", ".gif", ".webp", ".svg"}
 
 
 # ---------------------------------------------------------------------------

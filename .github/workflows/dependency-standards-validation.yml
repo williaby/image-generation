@@ -42,7 +42,9 @@ jobs:
         run: uv sync --extra dev
 
       - name: Dependency vulnerability audit (pip-audit)
-        run: uv run pip-audit
+        # CVE-2026-137940 is a time-boxed exemption; see
+        # docs/known-vulnerabilities.md. Keep this in step with ci.yml.
+        run: uv run pip-audit --ignore-vuln CVE-2026-137940
 
       - name: REUSE license compliance check
         uses: fsfe/reuse-action@676e2d560c9a403aa252096d99fcab3e1132b0f5  # v6.0.0

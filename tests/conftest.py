@@ -44,3 +44,17 @@ def isolate_dotenv(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     from scripts import generate_image as mod
 
     monkeypatch.setattr(mod, "_ENV_FILE", tmp_path / ".env-does-not-exist")
+
+
+@pytest.fixture(autouse=True)
+def block_gemini_network(monkeypatch: pytest.MonkeyPatch):
+    """Point the Gemini SDK at a closed local port for every test.
+
+    A test that forgets to mock the client would otherwise send a real request
+    to Google, and with a real key in the environment that request would be
+    billed. ``test_interactions_contract.py`` overrides the URL with its own
+    local server.
+    """
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", "http://127.0.0.1:9")
+    for name in ("HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)

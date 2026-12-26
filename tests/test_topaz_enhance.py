@@ -15,7 +15,6 @@ Coverage targets: every branch in the function body, including:
 - Extension mismatch with auto-correction
 """
 
-import io
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
@@ -838,30 +837,89 @@ class TestDiskWriteFailure:
         capsys: pytest.CaptureFixture[str],
     ) -> None:
         inp = _make_input_png(tmp_path)
+        # A directory with the output's name makes the write fail for real.
         out_path = tmp_path / "output.png"
+        out_path.mkdir()
         monkeypatch.setenv("TOPAZ_API_KEY", "test-key")
+        monkeypatch.setattr("tempfile.tempdir", str(tmp_path))
 
         post_mock, get_mock = _happy_path_mocks()
 
         with (
             patch("scripts.generate_image.httpx.post", post_mock),
             patch("scripts.generate_image.httpx.get", get_mock),
-            patch(
-                "builtins.open",
-                side_effect=[
-                    # BytesIO instead of a real file: side_effect is built before the patch activates, so an eager open() would leak the handle on test failure.
-                    io.BytesIO(inp.read_bytes()),
-                    # Second open() is the write; make it fail
-                    OSError("disk full"),
-                ],
-            ),
         ):
             from scripts.generate_image import topaz_enhance_image
 
-            with pytest.raises(FileIOError) as excinfo:
+            with pytest.raises(FileIOError, match="Saved it to"):
                 topaz_enhance_image(inp, output_path=out_path)
 
-        assert "error" in str(excinfo.value).lower()
+        # The result was paid for, so a copy has to survive somewhere.
+        [_] = tmp_path.glob("generate-image-*/image.png")
+
+
+class TestOnlyTheTypedNameIsReplaced:
+    """The same rule as for Gemini output, for results written by Topaz."""
+
+    _RESULT = b"\x89PNG\r\n\x1a\n" + b"new"
+
+    @pytest.mark.parametrize(
+        ("typed", "replace", "expected"),
+        [
+            ("photo.png", True, "photo.png"),
+            ("photo.png", False, "photo-2.png"),
+            ("photo.jpg", True, "photo-2.png"),
+            # No extension typed, so "photo.png" is not the name that was typed.
+            ("photo", True, "photo-2.png"),
+            (None, True, "photo_topaz-2.png"),
+        ],
+    )
+    def test_older_files(
+        self, tmp_path: Path, typed: str | None, replace: bool, expected: str
+    ) -> None:
+        from scripts.generate_image import _finalize_topaz_output
+
+        older = [tmp_path / name for name in ("photo.png", "photo_topaz.png")]
+        for path in older:
+            path.write_text("paid for earlier")
+
+        result = _finalize_topaz_output(
+            tmp_path / typed if typed else None,
+            tmp_path / "photo.png",
+            self._RESULT,
+            replace=replace,
+        )
+
+        assert result.name == expected
+        assert result.read_bytes() == self._RESULT
+        for path in older:
+            if path.name != expected:
+                assert path.read_text() == "paid for earlier"
+
+    def test_saved_even_when_the_warning_cannot_be_printed(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from scripts.generate_image import _finalize_topaz_output
+
+        closed = MagicMock()
+        closed.write.side_effect = BrokenPipeError
+        monkeypatch.setattr("sys.stderr", closed)
+
+        result = _finalize_topaz_output(
+            tmp_path / "out.tiff", tmp_path / "in.png", self._RESULT
+        )
+
+        assert result.read_bytes() == self._RESULT
+        assert closed.write.called
+
+    def test_typed_jpeg_extension_is_kept(self, tmp_path: Path) -> None:
+        from scripts.generate_image import _finalize_topaz_output
+
+        result = _finalize_topaz_output(
+            tmp_path / "a.jpeg", tmp_path / "in.png", b"\xff\xd8\xff"
+        )
+
+        assert result.name == "a.jpeg"
 
 
 # ---------------------------------------------------------------------------

@@ -59,6 +59,11 @@ private helpers. These relaxations apply to the whole project, including tests.
 | File | Coverage focus |
 | --- | --- |
 | `test_generate_image.py` | Main CLI flow: pure functions, file I/O helpers, API key helpers, and `generate_image()` with a mocked google-genai SDK client |
+| `test_image_modes.py` | Nano Banana 3 modes end to end through `main()` with real image files and a scripted client: masks, layers, SVG, upscaling, finalize, stories, flag conflicts |
+| `test_gemini.py` | `_gemini.py`: option validation, request building, response parsing. Nothing is mocked |
+| `test_outputs.py` | `_outputs.py`: naming, no-overwrite rules, atomic writes, rescue copies |
+| `test_preflight.py` | `_preflight.py`: checks on real image files |
+| `test_interactions_contract.py` | The real google-genai SDK against a local HTTP server: endpoint, body, and one request per failure |
 | `test_security_hardening.py` | Security properties: `MAX_INPUT_IMAGE_BYTES` enforcement, Markdown sanitization in `document_image_prompt`, random-token filename regression |
 | `test_topaz_enhance.py` | Topaz integration path: all branches of `topaz_enhance_image()`, including SSRF guards, polling retry, timeout, and disk-write failure |
 
@@ -67,6 +72,10 @@ private helpers. These relaxations apply to the whole project, including tests.
 Tests use `unittest.mock` exclusively (no `pytest-mock`). The fixture conventions
 in use across the test suite are:
 
+- `block_gemini_network` (autouse, `conftest.py`): points the SDK at a closed local
+  port, so a test that forgets to mock the client cannot send a billable request.
+- Build API responses with `Interaction.model_validate(...)`, not `MagicMock`. A
+  `MagicMock` accepts any attribute, so tests keep passing after the API changes.
 - `tmp_path` (built-in pytest): file I/O tests write to this temporary directory.
   Use it for any test that creates, reads, or writes files.
 - `monkeypatch` (built-in pytest): environment variable overrides and module
