@@ -1,6 +1,6 @@
 # Known Vulnerabilities
 
-Last reviewed: 2026-12-25
+Last reviewed: 2026-12-26
 
 This file documents vulnerabilities identified by `uv run pip-audit` that
 cannot be immediately resolved. Each entry must be reassessed within 60 days.
@@ -11,8 +11,14 @@ No entry may age past 60 days without reassessment (OpenSSF release gate).
 - **CVE-2026-137940** (Pillow 13.0.0, found 2026-12-25): `ImageMath` integer division
   or modulo by -1 crashes the process on a crafted 32-bit image. No fixed release
   exists yet; 13.0.0 is the latest. This project does not import `ImageMath`, so the
-  affected code is never run. `uv run pip-audit` exits non-zero until Pillow ships a
-  fix. Reassess by 2027-02-23.
+  affected code is never run.
+  - **Exemption**, approved by the maintainer on 2026-12-26: the `pip-audit` steps in
+    `.github/workflows/ci.yml` and `dependency-standards-validation.yml` pass
+    `--ignore-vuln CVE-2026-137940`. It covers this advisory only. A plain
+    `uv run pip-audit` still reports it, and so does the optional OSV-Scanner check.
+  - **Remove it** as soon as a fixed Pillow release exists: raise the `pillow` floor in
+    `pyproject.toml`, update `uv.lock`, and drop the flag. Reassess by 2027-02-23.
+    Also reassess before any code starts to import `PIL.ImageMath`.
 
 ## Resolved vulnerabilities
 

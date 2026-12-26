@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Security (2026-12-26)
+
+- CI's `pip-audit` steps ignore CVE-2026-137940 (Pillow `ImageMath`, which this
+  project does not import) until Pillow ships a fix. See
+  [known vulnerabilities](docs/known-vulnerabilities.md).
+
 ### Fixed (Gemini models, 2026-12-25)
 
 - Image generation works again. Google shut down `gemini-3.1-flash-image-preview`

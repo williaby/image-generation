@@ -99,8 +99,12 @@ jobs:
 
       - name: Dependency audit (pip-audit)
         # Advisory-only findings are non-blocking; confirmed CVEs fail the build.
-        # The --ignore-vuln flag is not used here; any confirmed CVE exits non-zero.
-        run: uv run pip-audit
+        # --ignore-vuln is only for an advisory that has no fixed release, is
+        # recorded in docs/known-vulnerabilities.md, and was approved there.
+        # CVE-2026-137940 (Pillow ImageMath, never imported here): remove the
+        # flag when Pillow ships a fix; review by 2027-02-23. Keep this in step
+        # with dependency-standards-validation.yml.
+        run: uv run pip-audit --ignore-vuln CVE-2026-137940
 
       - name: Upload coverage report
         # Artifact name must match coverage.yml expectations (GCA-010).
