@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import os
 import secrets
 import tempfile
 from dataclasses import dataclass, field
@@ -35,9 +36,10 @@ _TYPED_EXTENSIONS = frozenset(
 
 def split_extension(name: str) -> tuple[str, str]:
     """Split a file name into its stem and image extension; either may be empty."""
-    suffix = Path(name).suffix
-    if suffix.lower() in _TYPED_EXTENSIONS:
-        return name.removesuffix(suffix), suffix
+    # Not Path.suffix: it reads names such as "..png" differently from Python 3.14.
+    head, dot, tail = name.rpartition(".")
+    if head and f"{dot}{tail}".lower() in _TYPED_EXTENSIONS:
+        return head, f"{dot}{tail}"
     return name, ""
 
 
@@ -140,6 +142,10 @@ def write_new(directory: Path, stem: str, suffix: str, data: bytes) -> Path:
     candidates = _numbered(stem)
     while True:
         path = directory / f"{next(candidates)}{suffix}"
+        # Windows creates through a dangling link even with "x"; POSIX does not.
+        # "x" still covers a file that another run creates after this check.
+        if os.path.lexists(path):
+            continue
         try:
             handle = path.open("xb")
         except FileExistsError:

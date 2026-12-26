@@ -293,6 +293,19 @@ class TestOnlyTheTypedNameIsReplaced:
 
 
 class TestWriteNew:
+    def test_name_taken_after_the_check_is_not_replaced(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from scripts._outputs import write_new
+
+        (tmp_path / "a.png").write_text("older")
+        monkeypatch.setattr("os.path.lexists", MagicMock(return_value=False))
+
+        path = write_new(tmp_path, "a", ".png", _PNG)
+
+        assert path.name == "a-2.png"
+        assert (tmp_path / "a.png").read_text() == "older"
+
     def test_skips_files_and_dangling_links(self, tmp_path: Path) -> None:
         from scripts._outputs import write_new
 

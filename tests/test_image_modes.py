@@ -1267,7 +1267,7 @@ class TestStory:
 class TestNamelessOutputPath:
     """Direct callers skip the CLI check, so each entry point repeats it."""
 
-    @pytest.mark.parametrize("path", [".", "/", "..", "..png"])
+    @pytest.mark.parametrize("path", [".", "/", "..", "..png", "...png"])
     @pytest.mark.parametrize(
         ("function", "args", "keyword"),
         [
