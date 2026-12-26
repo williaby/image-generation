@@ -68,7 +68,7 @@ class _Gemini:
 
     def saved(self) -> list[str]:
         files = (p for p in self.output.rglob("*") if p.is_file())
-        return sorted(str(p.relative_to(self.output)) for p in files)
+        return sorted(p.relative_to(self.output).as_posix() for p in files)
 
 
 @pytest.fixture
@@ -1267,7 +1267,7 @@ class TestStory:
 class TestNamelessOutputPath:
     """Direct callers skip the CLI check, so each entry point repeats it."""
 
-    @pytest.mark.parametrize("path", [".", "/"])
+    @pytest.mark.parametrize("path", [".", "/", "..", "..png"])
     @pytest.mark.parametrize(
         ("function", "args", "keyword"),
         [

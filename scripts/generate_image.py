@@ -2642,7 +2642,10 @@ def _selected_mode(args: argparse.Namespace) -> str | None:
 
 def _require_file_name(output_path: Path | None) -> None:
     """Refuse a nameless output path before a paid request, not after it."""
-    if output_path is not None and not output_path.name:
+    if output_path is None:
+        return
+    # "..png" has a name, but nothing is left of it once the extension is split off.
+    if _outputs.split_extension(output_path.name)[0] in ("", ".", ".."):
         raise ConfigError(f"Output path {output_path} has no file name.")
 
 

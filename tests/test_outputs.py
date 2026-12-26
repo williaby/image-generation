@@ -32,7 +32,7 @@ def _writer(root: Path, *, is_draft: bool = False) -> OutputWriter:
 
 def _names(writer: OutputWriter) -> list[str]:
     output = (writer.root / "output").resolve()
-    return [str(path.resolve().relative_to(output)) for path in writer.paths]
+    return [path.resolve().relative_to(output).as_posix() for path in writer.paths]
 
 
 class TestSplitExtension:
